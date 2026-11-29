@@ -22,6 +22,8 @@ import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { COMPACT_LABEL_DATASET } from "@/styles/compact-label";
+import { sidebarUtilityStyle } from "./sidebar-utility-control";
 import type { HostProfile } from "@/types/host-connection";
 import { formatVersionWithPrefix } from "@/desktop/updates/desktop-updates";
 import { resolveAppVersion } from "@/utils/app-version";
@@ -99,22 +101,32 @@ export function SidebarHelpMenu() {
         <TooltipTrigger asChild>
           <View>
             <DropdownMenuTrigger
-              style={styles.trigger}
+              style={sidebarUtilityStyle}
               testID="sidebar-help"
+              nativeID="sidebar-help"
               accessibilityRole="button"
               accessibilityLabel={t("sidebar.help.trigger")}
+              aria-haspopup="menu"
+              aria-expanded={open}
             >
-              {({ hovered }) => (
+              {({ hovered, pressed }) => (
                 <ThemedCircleHelp
-                  size={ICON_SIZE.md}
-                  uniProps={hovered ? foregroundColorMapping : foregroundMutedColorMapping}
+                  size={ICON_SIZE.sm}
+                  strokeWidth={1.75}
+                  uniProps={
+                    hovered || pressed || open
+                      ? foregroundColorMapping
+                      : foregroundMutedColorMapping
+                  }
                 />
               )}
             </DropdownMenuTrigger>
           </View>
         </TooltipTrigger>
         <TooltipContent side="top" align="center" offset={8}>
-          <Text style={styles.tooltipText}>{t("sidebar.help.trigger")}</Text>
+          <Text style={styles.tooltipText} dataSet={COMPACT_LABEL_DATASET}>
+            {t("sidebar.help.trigger")}
+          </Text>
         </TooltipContent>
       </Tooltip>
       <DropdownMenuContent side="top" align="end" offset={8} width={280} testID="sidebar-help-menu">
@@ -166,16 +178,9 @@ export function SidebarHelpMenu() {
 }
 
 const styles = StyleSheet.create((theme) => ({
-  trigger: {
-    width: 28,
-    height: 28,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: theme.spacing[1],
-    paddingHorizontal: theme.spacing[1],
-  },
   tooltipText: {
-    fontSize: theme.fontSize.sm,
+    fontSize: Math.round(theme.fontSize.base * 0.8125),
+    lineHeight: Math.ceil(theme.fontSize.base * 0.8125 * 1.4),
     color: theme.colors.popoverForeground,
   },
   versionList: {

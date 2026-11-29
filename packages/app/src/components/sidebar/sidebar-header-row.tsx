@@ -1,5 +1,11 @@
-import { useCallback, useMemo } from "react";
-import { Pressable, Text, View, type PressableStateCallbackType } from "react-native";
+import { useCallback, useMemo, useState } from "react";
+import {
+  Pressable,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type PressableStateCallbackType,
+} from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { LucideIcon } from "lucide-react-native";
 import { HEADER_INNER_HEIGHT, HEADER_INNER_HEIGHT_MOBILE } from "@/constants/layout";
@@ -8,11 +14,16 @@ import { ICON_SIZE } from "@/styles/theme";
 import type { Theme } from "@/styles/theme";
 import { Shortcut } from "@/components/ui/shortcut";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Button } from "@/components/ui/button";
+import { isWeb } from "@/constants/platform";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 
 const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
-const foregroundSidebarColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundSidebar });
 const foregroundMutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+
+function primaryButtonStyle({ hovered }: PressableStateCallbackType & { hovered?: boolean }) {
+  return [styles.buttonPrimary, Boolean(hovered) && styles.buttonPrimaryHovered];
+}
 
 type SidebarHeaderRowVariant = "header" | "compact" | "primary";
 
@@ -36,13 +47,6 @@ interface SidebarHeaderRowProps {
   shortcutKeys?: ShortcutKey[][] | null;
 }
 
-function resolveHeaderRowIconMapping(isHighlighted: boolean, isPrimary: boolean) {
-  if (isHighlighted) {
-    return foregroundColorMapping;
-  }
-  return isPrimary ? foregroundSidebarColorMapping : foregroundMutedColorMapping;
-}
-
 export function SidebarHeaderRow({
   icon: Icon,
   label,
@@ -55,6 +59,10 @@ export function SidebarHeaderRow({
   shortcutKeys = null,
 }: SidebarHeaderRowProps) {
   const ThemedIcon = useMemo(() => withUnistyles(Icon), [Icon]);
+  const [fitsShortcut, setFitsShortcut] = useState(false);
+  const handlePrimaryLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
+    setFitsShortcut(nativeEvent.layout.width >= 232);
+  }, []);
 
   const containerStyle = useMemo(() => {
     if (variant === "primary") return styles.containerPrimary;
@@ -63,13 +71,10 @@ export function SidebarHeaderRow({
   }, [variant]);
 
   const buttonStyle = useCallback(
-    ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
+    ({ hovered }: PressableStateCallbackType & { hovered?: boolean }) => [
       styles.button,
       variant === "compact" && styles.buttonCompact,
-      variant === "primary" && styles.buttonPrimary,
-      (Boolean(hovered) || isActive) &&
-        (variant === "primary" ? styles.buttonPrimaryHovered : styles.buttonHovered),
-      variant === "primary" && pressed && styles.buttonPrimaryPressed,
+      (Boolean(hovered) || isActive) && styles.buttonHovered,
     ],
     [isActive, variant],
   );
@@ -77,27 +82,89 @@ export function SidebarHeaderRow({
   const renderChildren = useCallback(
     (state: PressableStateCallbackType & { hovered?: boolean }) => {
       const isHighlighted = Boolean(state.hovered) || isActive;
-      const isPrimary = variant === "primary";
-      const iconMapping = resolveHeaderRowIconMapping(isHighlighted, isPrimary);
-      const showInlineShortcut = Boolean(shortcutKeys && !isPrimary && state.hovered);
+      const iconMapping = isHighlighted ? foregroundColorMapping : foregroundMutedColorMapping;
       return (
         <>
           <ThemedIcon size={ICON_SIZE.sm} strokeWidth={1.75} uniProps={iconMapping} />
-          <SidebarHeaderRowLabel
-            label={label}
-            isHighlighted={isHighlighted}
-            isPrimary={isPrimary}
-          />
-          {showInlineShortcut ? (
+          <Text numberOfLines={1} style={styles.label}>
+            {label}
+          </Text>
+          {shortcutKeys && state.hovered ? (
             <View style={styles.shortcut} dataSet={COMPACT_LABEL_DATASET}>
-              <Shortcut chord={shortcutKeys!} textStyle={styles.shortcutText} />
+              <Shortcut chord={shortcutKeys} textStyle={styles.shortcutText} />
             </View>
           ) : null}
         </>
       );
     },
-    [ThemedIcon, isActive, label, shortcutKeys, variant],
+    [ThemedIcon, isActive, label, shortcutKeys],
   );
+
+  const primaryIcon = useMemo(
+    () => (
+      <View style={styles.primaryIconWell} aria-hidden>
+        <ThemedIcon size={ICON_SIZE.sm} strokeWidth={1.8} uniProps={foregroundColorMapping} />
+      </View>
+    ),
+    [ThemedIcon],
+  );
+  const primaryShortcut = useMemo(() => {
+    if (
+      !isWeb ||
+      !fitsShortcut ||
+      !shortcutKeys ||
+      shortcutKeys.length !== 1 ||
+      shortcutKeys[0].length > 3
+    ) {
+      return null;
+    }
+    return (
+      <View style={styles.primaryShortcut} aria-hidden>
+        <Shortcut
+          chord={shortcutKeys}
+          style={styles.primaryKeycap}
+          textStyle={styles.shortcutText}
+        />
+      </View>
+    );
+  }, [fitsShortcut, shortcutKeys]);
+
+  if (variant === "primary") {
+    const action = (
+      <Button
+        variant="secondary"
+        size="sm"
+        onPress={onPress}
+        testID={testID}
+        nativeID={nativeID}
+        accessibilityLabel={accessibilityLabel ?? label}
+        leftIcon={primaryIcon}
+        trailing={primaryShortcut}
+        style={primaryButtonStyle}
+        textStyle={styles.labelPrimary}
+        numberOfLines={1}
+      >
+        {label}
+      </Button>
+    );
+    return (
+      <View style={containerStyle} dataSet={COMPACT_LABEL_DATASET}>
+        <Tooltip delayDuration={450}>
+          <TooltipTrigger asChild>
+            <View onLayout={handlePrimaryLayout}>{action}</View>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" align="start" offset={6}>
+            <View style={styles.tooltipRow} dataSet={COMPACT_LABEL_DATASET}>
+              <Text style={styles.tooltipText}>{label}</Text>
+              {shortcutKeys ? (
+                <Shortcut chord={shortcutKeys} textStyle={styles.shortcutText} />
+              ) : null}
+            </View>
+          </TooltipContent>
+        </Tooltip>
+      </View>
+    );
+  }
 
   const button = (
     <Pressable
@@ -113,47 +180,7 @@ export function SidebarHeaderRow({
     </Pressable>
   );
 
-  return (
-    <View style={containerStyle}>
-      {variant === "primary" && shortcutKeys ? (
-        <Tooltip delayDuration={450} enabledOnMobile={false}>
-          <TooltipTrigger asChild>{button}</TooltipTrigger>
-          <TooltipContent side="bottom" align="center" offset={6}>
-            <View style={styles.tooltipRow} dataSet={COMPACT_LABEL_DATASET}>
-              <Text style={styles.tooltipText}>{label}</Text>
-              <Shortcut chord={shortcutKeys} textStyle={styles.shortcutText} />
-            </View>
-          </TooltipContent>
-        </Tooltip>
-      ) : (
-        button
-      )}
-    </View>
-  );
-}
-
-function SidebarHeaderRowLabel({
-  label,
-  isHighlighted,
-  isPrimary,
-}: {
-  label: string;
-  isHighlighted: boolean;
-  isPrimary: boolean;
-}) {
-  const labelStyle = useMemo(
-    () => [
-      styles.label,
-      isPrimary && styles.labelPrimary,
-      isHighlighted && (isPrimary ? styles.labelPrimaryHighlighted : styles.labelHighlighted),
-    ],
-    [isHighlighted, isPrimary],
-  );
-  return (
-    <Text numberOfLines={1} style={labelStyle}>
-      {label}
-    </Text>
-  );
+  return <View style={containerStyle}>{button}</View>;
 }
 
 const styles = StyleSheet.create((theme) => ({
@@ -199,21 +226,33 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[2],
   },
   buttonPrimary: {
-    justifyContent: "center",
-    minHeight: { xs: 38, md: 32 },
-    paddingVertical: { xs: theme.spacing[2], md: theme.spacing[1.5] },
+    justifyContent: "flex-start",
+    minHeight: { xs: 44, md: 38 },
+    paddingVertical: theme.spacing[1],
     paddingHorizontal: theme.spacing[2],
-    borderRadius: theme.borderRadius.lg,
-    backgroundColor: theme.colors.surface2,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surfaceSidebarSelected,
+    borderColor: theme.colors.borderAccent,
   },
   buttonPrimaryHovered: {
     backgroundColor: theme.colors.surface3,
-    borderColor: theme.colors.borderAccent,
   },
-  buttonPrimaryPressed: {
-    transform: [{ scale: 0.985 }],
+  primaryIconWell: {
+    width: 24,
+    height: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: theme.borderRadius.md,
+    backgroundColor: theme.colors.surface0,
+  },
+  primaryShortcut: {
+    display: { xs: "none", md: "flex" },
+    marginLeft: "auto",
+    flexShrink: 0,
+  },
+  primaryKeycap: {
+    borderColor: theme.colors.borderAccent,
+    borderWidth: theme.borderWidth[1],
+    backgroundColor: theme.colors.surfaceSidebar,
   },
   buttonHovered: {
     backgroundColor: theme.colors.surfaceSidebarHover,
@@ -227,12 +266,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   labelPrimary: {
     color: theme.colors.foregroundSidebar,
-  },
-  labelPrimaryHighlighted: {
-    color: theme.colors.foreground,
-  },
-  labelHighlighted: {
-    color: theme.colors.foregroundSidebar,
+    flexShrink: 1,
+    minWidth: 0,
+    fontSize: Math.round(theme.fontSize.base * 0.9375),
+    lineHeight: Math.ceil(theme.fontSize.base * 0.9375 * 1.35),
   },
   shortcut: {
     marginLeft: "auto",

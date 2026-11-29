@@ -167,6 +167,7 @@ export function Button({
   trailing,
   style,
   textStyle,
+  numberOfLines,
   disabled,
   loading = false,
   accessibilityRole,
@@ -178,8 +179,9 @@ export function Button({
     size?: ButtonSize;
     leftIcon?: LeftIcon;
     trailing?: ReactNode;
-    style?: StyleProp<ViewStyle>;
+    style?: PressableProps["style"];
     textStyle?: StyleProp<TextStyle>;
+    numberOfLines?: number;
     loading?: boolean;
   }
 >) {
@@ -215,13 +217,13 @@ export function Button({
   const handleHoverOut = useCallback(() => setHovered(false), []);
 
   const pressableStyle = useCallback(
-    ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [
+    (state: PressableStateCallbackType): StyleProp<ViewStyle> => [
       styles.base,
       sizeStyle,
       variantStyle,
-      pressed ? styles.pressed : null,
+      state.pressed ? styles.pressed : null,
       isDisabled ? styles.disabled : null,
-      style,
+      typeof style === "function" ? style(state) : style,
     ],
     [sizeStyle, variantStyle, isDisabled, style],
   );
@@ -273,7 +275,11 @@ export function Button({
         iconSize={buttonIconSize[size]}
         uniProps={resolveIconMapping()}
       />
-      {children != null ? <Text style={resolvedTextStyle}>{children}</Text> : null}
+      {children != null ? (
+        <Text style={resolvedTextStyle} numberOfLines={numberOfLines}>
+          {children}
+        </Text>
+      ) : null}
       {trailing}
     </Pressable>
   );

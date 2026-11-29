@@ -19,6 +19,7 @@ import {
   Text,
   useWindowDimensions,
   View,
+  type LayoutChangeEvent,
   type PressableStateCallbackType,
 } from "react-native";
 import { Gesture } from "react-native-gesture-handler";
@@ -34,7 +35,9 @@ import {
   SidebarHostFilterMenu,
 } from "@/components/sidebar/sidebar-display-preferences-menu";
 import { SidebarHelpMenu } from "@/components/sidebar/sidebar-help-menu";
+import { sidebarUtilityStyle } from "@/components/sidebar/sidebar-utility-control";
 import { SidebarResizeHandle } from "@/components/sidebar-resize-handle";
+import { Button } from "@/components/ui/button";
 import { Shortcut } from "@/components/ui/shortcut";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { HEADER_INNER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
@@ -140,7 +143,6 @@ interface SidebarLabels {
   hosts: string;
   home: string;
   settings: string;
-  searchHosts: string;
   sessions: string;
   schedules: string;
   plugins: string;
@@ -263,7 +265,6 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
       hosts: t("sidebar.actions.hosts"),
       home: t("sidebar.actions.home"),
       settings: t("sidebar.actions.settings"),
-      searchHosts: t("sidebar.host.searchPlaceholder"),
       sessions: t("sidebar.sections.sessions"),
       schedules: t("sidebar.sections.schedules"),
       plugins: t("sidebar.sections.plugins"),
@@ -338,37 +339,48 @@ function FooterIconButton({
   testID,
   label,
   icon: Icon,
-  iconSize,
   shortcutKeys,
+  selected = false,
+  expanded,
 }: {
   onPress: () => void;
   testID: string;
   label: string;
   icon: typeof FolderPlus;
-  iconSize?: number;
   shortcutKeys?: ReturnType<typeof useShortcutKeys>;
   buttonRef?: RefObject<View | null>;
+  selected?: boolean;
+  expanded?: boolean;
 }) {
+  const highlighted = selected || expanded === true;
+  const buttonStyle = useCallback(
+    ({ hovered = false, pressed }: PressableStateCallbackType & { hovered?: boolean }) =>
+      sidebarUtilityStyle({ hovered, pressed, open: highlighted }),
+    [highlighted],
+  );
   return (
-    <Tooltip delayDuration={300}>
+    <Tooltip delayDuration={300} enabledOnDesktop={!expanded}>
       <TooltipTrigger asChild>
         <Pressable
           ref={buttonRef}
-          style={styles.footerIconButton}
+          style={buttonStyle}
           testID={testID}
           nativeID={testID}
           collapsable={false}
           accessible
           accessibilityLabel={label}
           accessibilityRole="button"
-          hitSlop={4}
+          aria-expanded={expanded}
+          aria-haspopup={typeof expanded === "boolean" ? "listbox" : undefined}
+          aria-current={selected ? "page" : undefined}
           onPress={onPress}
         >
-          {({ hovered }) => (
+          {({ hovered, pressed }) => (
             <ThemedSidebarIcon
               icon={Icon}
-              size={iconSize ?? ICON_SIZE.md}
-              tone={hovered ? "foreground" : "muted"}
+              size={ICON_SIZE.sm}
+              strokeWidth={1.75}
+              tone={highlighted || hovered || pressed ? "foreground" : "muted"}
               uniProps={sidebarIconColorMapping}
             />
           )}
@@ -381,10 +393,8 @@ function FooterIconButton({
   );
 }
 
-function footerAddProjectButtonStyle({
-  hovered,
-}: PressableStateCallbackType & { hovered?: boolean }) {
-  return [styles.footerAddProjectButton, Boolean(hovered) && styles.footerAddProjectButtonHovered];
+function mobileSidebarCloseStyle(state: PressableStateCallbackType & { hovered?: boolean }) {
+  return [sidebarUtilityStyle(state), styles.mobileCloseButton];
 }
 
 function FooterAddProjectButton({
@@ -396,42 +406,41 @@ function FooterAddProjectButton({
   label: string;
   shortcutKeys: ReturnType<typeof useShortcutKeys>;
 }) {
+  const [fitsLabel, setFitsLabel] = useState(true);
+  const handleLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
+    setFitsLabel(nativeEvent.layout.width >= 96);
+  }, []);
+  const buttonStyle = useCallback(
+    ({ hovered }: PressableStateCallbackType & { hovered?: boolean }) => [
+      styles.footerAddProjectButton,
+      !fitsLabel && styles.footerAddProjectIconOnly,
+      Boolean(hovered) && styles.footerAddProjectButtonHovered,
+    ],
+    [fitsLabel],
+  );
   return (
     <Tooltip delayDuration={300}>
       <TooltipTrigger asChild>
-        <Pressable
-          style={footerAddProjectButtonStyle}
-          testID="sidebar-add-project"
-          nativeID="sidebar-add-project"
-          accessible
-          accessibilityLabel={label}
-          accessibilityRole="button"
-          hitSlop={4}
-          onPress={onPress}
+        <View
+          style={styles.footerAddProjectSlot}
+          dataSet={COMPACT_LABEL_DATASET}
+          onLayout={handleLayout}
         >
-          {({ hovered }) => {
-            const isHovered = Boolean(hovered);
-            return (
-              <>
-                <ThemedSidebarIcon
-                  icon={FolderPlus}
-                  size={ICON_SIZE.sm}
-                  tone={isHovered ? "foreground" : "muted"}
-                  uniProps={sidebarIconColorMapping}
-                />
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.footerAddProjectLabel,
-                    isHovered && styles.footerAddProjectLabelHovered,
-                  ]}
-                >
-                  {label}
-                </Text>
-              </>
-            );
-          }}
-        </Pressable>
+          <Button
+            variant="ghost"
+            size="sm"
+            style={buttonStyle}
+            textStyle={styles.footerAddProjectLabel}
+            numberOfLines={1}
+            leftIcon={FolderPlus}
+            testID="sidebar-add-project"
+            nativeID="sidebar-add-project"
+            accessibilityLabel={label}
+            onPress={onPress}
+          >
+            {fitsLabel ? label : null}
+          </Button>
+        </View>
       </TooltipTrigger>
       <TooltipContent side="top" align="center" offset={8}>
         <IconTooltipContent label={label} shortcutKeys={shortcutKeys} />
@@ -460,7 +469,7 @@ function SidebarHostPicker({
     [onOpenHostSettings],
   );
 
-  const handleOpen = useCallback(() => setIsOpen(true), []);
+  const handleToggle = useCallback(() => setIsOpen((current) => !current), []);
 
   return (
     <HostPicker
@@ -482,11 +491,11 @@ function SidebarHostPicker({
     >
       <FooterIconButton
         buttonRef={triggerRef}
-        onPress={handleOpen}
+        onPress={handleToggle}
         testID="sidebar-hosts-trigger"
         label={label}
         icon={Server}
-        iconSize={ICON_SIZE.sm}
+        expanded={isOpen}
       />
     </HostPicker>
   );
@@ -500,7 +509,7 @@ function IconTooltipContent({
   shortcutKeys?: ReturnType<typeof useShortcutKeys>;
 }) {
   return (
-    <View style={styles.tooltipRow}>
+    <View style={styles.tooltipRow} dataSet={COMPACT_LABEL_DATASET}>
       <Text style={styles.tooltipText}>{label}</Text>
       {shortcutKeys ? <Shortcut chord={shortcutKeys} /> : null}
     </View>
@@ -562,9 +571,6 @@ const SidebarNewWorkspaceHeaderRow = memo(function SidebarNewWorkspaceHeaderRow(
   );
 });
 
-const SELECTED_ACCESSIBILITY_STATE = { selected: true } as const;
-const UNSELECTED_ACCESSIBILITY_STATE = { selected: false } as const;
-
 interface SidebarQuickNavItemProps {
   icon: typeof FolderPlus;
   label: string;
@@ -593,10 +599,7 @@ function SidebarQuickNavItem({ icon, label, isActive, onPress, testID }: Sidebar
           accessible
           accessibilityRole="button"
           accessibilityLabel={label}
-          accessibilityState={
-            isActive ? SELECTED_ACCESSIBILITY_STATE : UNSELECTED_ACCESSIBILITY_STATE
-          }
-          hitSlop={2}
+          aria-current={isActive ? "page" : undefined}
           style={buttonStyle}
         >
           {({ hovered }) => {
@@ -650,28 +653,30 @@ function SidebarQuickNavRow({
   onViewPlugins: () => void;
 }) {
   return (
-    <View style={styles.quickNavRow} dataSet={COMPACT_LABEL_DATASET}>
-      <SidebarQuickNavItem
-        icon={History}
-        label={labels.sessions}
-        isActive={isSessionsActive}
-        onPress={onViewMore}
-        testID="sidebar-sessions"
-      />
-      <SidebarQuickNavItem
-        icon={Calendar}
-        label={labels.schedules}
-        isActive={isSchedulesActive}
-        onPress={onViewSchedules}
-        testID="sidebar-schedules"
-      />
-      <SidebarQuickNavItem
-        icon={Puzzle}
-        label={labels.plugins}
-        isActive={isPluginsActive}
-        onPress={onViewPlugins}
-        testID="sidebar-codex-plugins"
-      />
+    <View style={styles.quickNavInset} dataSet={COMPACT_LABEL_DATASET}>
+      <View style={styles.quickNavRow} testID="sidebar-quick-nav">
+        <SidebarQuickNavItem
+          icon={History}
+          label={labels.sessions}
+          isActive={isSessionsActive}
+          onPress={onViewMore}
+          testID="sidebar-sessions"
+        />
+        <SidebarQuickNavItem
+          icon={Calendar}
+          label={labels.schedules}
+          isActive={isSchedulesActive}
+          onPress={onViewSchedules}
+          testID="sidebar-schedules"
+        />
+        <SidebarQuickNavItem
+          icon={Puzzle}
+          label={labels.plugins}
+          isActive={isPluginsActive}
+          onPress={onViewPlugins}
+          testID="sidebar-codex-plugins"
+        />
+      </View>
     </View>
   );
 }
@@ -692,13 +697,13 @@ function SidebarFooter({
     hosts: string;
     home: string;
     settings: string;
-    searchHosts: string;
   };
   handleAddHost: () => void;
   handleOpenHostSettings: (serverId: string) => void;
 }) {
   const newAgentKeys = useShortcutKeys("new-agent");
   const settingsKeys = useShortcutKeys("toggle-settings");
+  const pathname = usePathname();
 
   return (
     <View style={styles.sidebarFooter} testID="sidebar-footer">
@@ -707,7 +712,7 @@ function SidebarFooter({
         label={labels.addProject}
         shortcutKeys={newAgentKeys}
       />
-      <View style={styles.footerIconRow}>
+      <View style={styles.footerIconRow} testID="sidebar-footer-utilities">
         <SidebarHostPicker
           label={labels.hosts}
           onAddHost={handleAddHost}
@@ -718,6 +723,7 @@ function SidebarFooter({
           testID="sidebar-home"
           label={labels.home}
           icon={Home}
+          selected={pathname === buildOpenProjectRoute()}
         />
         <SidebarHelpMenu />
         <FooterIconButton
@@ -726,6 +732,7 @@ function SidebarFooter({
           label={labels.settings}
           icon={Settings}
           shortcutKeys={settingsKeys}
+          selected={pathname === buildSettingsRoute() || pathname.startsWith("/settings/")}
         />
       </View>
     </View>
@@ -807,11 +814,10 @@ function MobileSidebar({
               />
             </View>
             <Pressable
-              style={styles.mobileCloseButton}
+              style={mobileSidebarCloseStyle}
               onPress={closeSidebar}
               testID="sidebar-close"
               nativeID="sidebar-close"
-              hitSlop={6}
               accessible
               accessibilityRole="button"
               accessibilityLabel={labels.closeSidebar}
@@ -1123,30 +1129,37 @@ const staticStyles = RNStyleSheet.create({
 
 const styles = StyleSheet.create((theme) => ({
   sidebarHeaderGroup: {
-    paddingTop: theme.spacing[2],
-    gap: theme.spacing[1.5],
+    paddingTop: theme.spacing[3],
+    gap: theme.spacing[2],
     paddingBottom: theme.spacing[2],
-    borderBottomWidth: 1,
+    borderBottomWidth: theme.borderWidth[1],
     borderBottomColor: theme.colors.border,
   },
   sidebarHeaderGroupBelowChrome: {
     paddingTop: 0,
   },
+  quickNavInset: {
+    paddingHorizontal: theme.spacing[2],
+  },
   quickNavRow: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-    paddingHorizontal: theme.spacing[2],
+    alignItems: "stretch",
+    gap: theme.spacing[1] / 2,
+    padding: theme.spacing[1] / 2,
+    backgroundColor: theme.colors.surface0,
+    borderColor: theme.colors.border,
+    borderWidth: theme.borderWidth[1],
+    borderRadius: theme.borderRadius.lg,
     userSelect: "none",
   },
   quickNavItem: {
     flex: 1,
     minWidth: 0,
-    minHeight: { xs: 36, md: 28 },
+    minHeight: { xs: 44, md: 30 },
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: theme.spacing[1],
+    gap: theme.spacing[1.5],
     paddingHorizontal: theme.spacing[1],
     borderRadius: theme.borderRadius.md,
   },
@@ -1163,6 +1176,7 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     minWidth: 0,
     fontSize: Math.round(theme.fontSize.base * 0.8125),
+    lineHeight: Math.ceil(theme.fontSize.base * 0.8125 * 1.4),
     fontWeight: theme.fontWeight.normal,
     color: theme.colors.foregroundMuted,
   },
@@ -1190,9 +1204,9 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     minWidth: 0,
     color: theme.colors.foregroundMuted,
-    fontSize: Math.round(theme.fontSize.sidebar * 0.85),
+    fontSize: Math.round(theme.fontSize.sidebar * 0.875),
+    lineHeight: Math.ceil(theme.fontSize.sidebar * 0.875 * 1.4),
     fontWeight: theme.fontWeight.medium,
-    letterSpacing: 0.3,
   },
   workspacesSectionActions: {
     flexDirection: "row",
@@ -1229,12 +1243,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   mobileCloseButton: {
     marginRight: theme.spacing[2],
-    width: 38,
-    height: 38,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: theme.borderRadius.lg,
-    backgroundColor: theme.colors.surfaceSidebar,
+    flexShrink: 0,
   },
   desktopSidebarBorder: {
     borderRightWidth: 1,
@@ -1255,49 +1264,48 @@ const styles = StyleSheet.create((theme) => ({
   sidebarFooter: {
     flexDirection: "row",
     alignItems: "center",
-    gap: { xs: theme.spacing[2], md: theme.spacing[1] },
+    gap: theme.spacing[1],
     paddingHorizontal: theme.spacing[2],
-    paddingVertical: { xs: theme.spacing[2], md: theme.spacing[1] },
-    borderTopWidth: 1,
+    paddingVertical: theme.spacing[1.5],
+    borderTopWidth: theme.borderWidth[1],
     borderTopColor: theme.colors.border,
   },
   footerIconRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: { xs: theme.spacing[2], md: theme.spacing[1] },
+    gap: theme.spacing[1] / 2,
+    padding: theme.spacing[1] / 2,
+    borderRadius: theme.borderRadius.lg,
+    borderWidth: theme.borderWidth[1],
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface0,
     flexShrink: 0,
   },
-  footerAddProjectButton: {
+  footerAddProjectSlot: {
     minWidth: 0,
-    minHeight: 32,
     flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
+  },
+  footerAddProjectButton: {
+    minHeight: { xs: 44, md: 32 },
+    justifyContent: "flex-start",
+    gap: theme.spacing[1.5],
     paddingVertical: theme.spacing[1],
     paddingHorizontal: theme.spacing[2],
-    borderRadius: theme.borderRadius.lg,
   },
   footerAddProjectButtonHovered: {
     backgroundColor: theme.colors.surfaceSidebarHover,
   },
+  footerAddProjectIconOnly: {
+    justifyContent: "center",
+    paddingHorizontal: 0,
+  },
   footerAddProjectLabel: {
     minWidth: 0,
     flexShrink: 1,
-    fontSize: theme.fontSize.sm,
+    fontSize: Math.round(theme.fontSize.base * 0.875),
+    lineHeight: Math.ceil(theme.fontSize.base * 0.875 * 1.4),
     fontWeight: theme.fontWeight.normal,
     color: theme.colors.foregroundSidebar,
-  },
-  footerAddProjectLabelHovered: {
-    color: theme.colors.foregroundSidebar,
-  },
-  footerIconButton: {
-    width: { xs: 36, md: 28 },
-    height: { xs: 36, md: 28 },
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: theme.spacing[1],
-    paddingHorizontal: theme.spacing[1],
   },
   tooltipRow: {
     flexDirection: "row",
@@ -1305,7 +1313,8 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
   },
   tooltipText: {
-    fontSize: theme.fontSize.sm,
+    fontSize: Math.round(theme.fontSize.base * 0.8125),
+    lineHeight: Math.ceil(theme.fontSize.base * 0.8125 * 1.4),
     color: theme.colors.popoverForeground,
   },
 }));
