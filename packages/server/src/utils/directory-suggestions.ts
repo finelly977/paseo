@@ -1,5 +1,7 @@
 import type { Dirent, Stats } from "node:fs";
-import { readdir, realpath, stat } from "node:fs/promises";
+import { workspaceFsPromises } from "./workspace-fs.js";
+
+const { readdir, realpath, stat } = workspaceFsPromises;
 import path from "node:path";
 import { scorePathMatch, type MatchScore } from "@getpaseo/protocol/search/path-match";
 import { isPathInsideRoot } from "./path.js";

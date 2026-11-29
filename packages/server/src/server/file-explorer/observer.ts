@@ -1,7 +1,10 @@
-import { watch, type FSWatcher } from "node:fs";
+import type { FSWatcher } from "node:fs";
 import path from "node:path";
 import type { FileVersion } from "@getpaseo/protocol/messages";
+import { workspaceFs } from "../../utils/workspace-fs.js";
 import { getExplorerFileVersion, resolveExplorerFilePath } from "./service.js";
+
+const { watch } = workspaceFs;
 
 interface FileWatch {
   close(): void;

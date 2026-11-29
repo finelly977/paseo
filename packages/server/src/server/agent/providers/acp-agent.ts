@@ -3492,6 +3492,35 @@ function mapPlanToTimeline(plan: Plan): AgentTimelineItem {
   };
 }
 
+function isGenericAcpToolKind(kind: ToolKind | null | undefined): boolean {
+  return kind === null || kind === undefined || kind === "other";
+}
+
+function readMeaningfulAcpToolTitle(snapshot: ACPToolSnapshot): string | undefined {
+  const title = snapshot.title.trim();
+  if (!title || title === snapshot.toolCallId || title.toLowerCase() === "other") {
+    return undefined;
+  }
+  return title;
+}
+
+function readAcpRawInputToolName(rawInput: unknown): string | undefined {
+  const record = readRecord(rawInput);
+  return readString(record, ["toolSummary", "toolName", "tool_name"]);
+}
+
+function resolveAcpToolName(snapshot: ACPToolSnapshot): string {
+  if (!isGenericAcpToolKind(snapshot.kind) && snapshot.kind) {
+    return snapshot.kind;
+  }
+  return (
+    readMeaningfulAcpToolTitle(snapshot) ??
+    readAcpRawInputToolName(snapshot.rawInput) ??
+    snapshot.kind ??
+    snapshot.title
+  );
+}
+
 function mapToolSnapshotToTimeline(
   snapshot: ACPToolSnapshot,
   terminals: Map<string, TerminalEntry>,
@@ -3501,7 +3530,7 @@ function mapToolSnapshotToTimeline(
   const base = {
     type: "tool_call" as const,
     callId: snapshot.toolCallId,
-    name: snapshot.kind ?? snapshot.title,
+    name: resolveAcpToolName(snapshot),
     detail,
     metadata: {
       kind: snapshot.kind ?? undefined,

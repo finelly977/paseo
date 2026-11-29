@@ -209,4 +209,69 @@ describe("shared tool-call display mapping", () => {
       displayName: "Plan",
     });
   });
+
+  it("resolves persisted ACP 'other' tool calls from metadata.title and explicit toolSummary", () => {
+    const display = buildToolCallDisplayModel({
+      name: "other",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: {
+          cwd: "E:\\paseo",
+          toolSummary: "Inspect server watchers",
+        },
+        output: null,
+      },
+      metadata: {
+        kind: "other",
+        title: "batch_search",
+      },
+    });
+
+    expect(display).toEqual({
+      displayName: "Batch search",
+      summary: "Inspect server watchers",
+    });
+  });
+
+  it("falls back to toolSummary when both name and metadata.title are 'other', preserving uppercase acronyms", () => {
+    const display = buildToolCallDisplayModel({
+      name: "other",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: {
+          toolSummary: "Inspect ACP tool mapping",
+        },
+        output: null,
+      },
+      metadata: {
+        kind: "other",
+        title: "Other",
+      },
+    });
+
+    expect(display).toEqual({
+      displayName: "Inspect ACP tool mapping",
+    });
+  });
+
+  it("deduplicates summary when plain_text label matches the humanized tool name", () => {
+    const display = buildToolCallDisplayModel({
+      name: "Inspect ACP tool mapping",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "plain_text",
+        label: "Inspect ACP tool mapping",
+        text: "done",
+      },
+    });
+
+    expect(display).toEqual({
+      displayName: "Inspect ACP tool mapping",
+    });
+  });
 });

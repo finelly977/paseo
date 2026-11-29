@@ -1,11 +1,14 @@
-import { constants, promises as fs, type BigIntStats } from "fs";
-import type { FileHandle } from "fs/promises";
+import type { BigIntStats } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import path from "path";
 import { randomUUID } from "crypto";
 import { isUtf8 } from "node:buffer";
 import { MAX_EDITABLE_FILE_BYTES } from "@getpaseo/protocol/workspace-file-limits";
 import { expandUserPath, resolvePathFromBase } from "../path-utils.js";
+import { workspaceFs, workspaceFsPromises as fs } from "../../utils/workspace-fs.js";
 import type { WorkspaceEntryMutation } from "@getpaseo/protocol/messages";
+
+const { constants } = workspaceFs;
 
 export type ExplorerEntryKind = "file" | "directory";
 export type ExplorerFileKind = "text" | "image" | "binary";

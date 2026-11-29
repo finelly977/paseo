@@ -1,7 +1,10 @@
-import { type Dirent, type FSWatcher, watch } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import type { Dirent, FSWatcher } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { workspaceFs, workspaceFsPromises } from "../../../utils/workspace-fs.js";
 import type { BackendDiagnostics, ObservationBackend, ObservationHost } from "./contracts.js";
+
+const { watch } = workspaceFs;
+const { readdir, stat } = workspaceFsPromises;
 import type { ObserverPaths } from "./paths.js";
 import { isMissingPathError, toError } from "./paths.js";
 

@@ -3561,4 +3561,58 @@ describe("ACP session/load invariant — cwd and mcpServers always passed", () =
       totalCostUsd: 0.25,
     });
   });
+
+  test("maps ACP kind='other' tool calls to meaningful title or toolSummary instead of literal 'other'", () => {
+    const session = createSession();
+    const internals = asInternals<ACPSessionInternals>(session);
+
+    const titledEvents = internals.translateSessionUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-mcp-1",
+      title: "mcp_agy-fast_fast_batch_search",
+      kind: "other",
+      status: "in_progress",
+      rawInput: {
+        cwd: "E:\\paseo",
+        toolSummary: "Inspect workspace file watchers",
+      },
+    });
+
+    expect(titledEvents).toEqual([
+      expect.objectContaining({
+        type: "timeline",
+        item: expect.objectContaining({
+          type: "tool_call",
+          callId: "call-mcp-1",
+          name: "mcp_agy-fast_fast_batch_search",
+          metadata: {
+            kind: "other",
+            title: "mcp_agy-fast_fast_batch_search",
+          },
+        }),
+      }),
+    ]);
+
+    const fallbackEvents = internals.translateSessionUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-mcp-2",
+      title: "Other",
+      kind: "other",
+      status: "completed",
+      rawInput: {
+        toolSummary: "Check ACP tool mapping",
+      },
+    });
+
+    expect(fallbackEvents).toEqual([
+      expect.objectContaining({
+        type: "timeline",
+        item: expect.objectContaining({
+          type: "tool_call",
+          callId: "call-mcp-2",
+          name: "Check ACP tool mapping",
+        }),
+      }),
+    ]);
+  });
 });

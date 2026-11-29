@@ -598,7 +598,7 @@
 - 工作区文件预览支持 PDF（`.pdf`）、Word（`.docx`/`.docm`/`.dotx`）和 Excel（`.xlsx`/`.xls`/`.xlsm`/`.xlsb`/`.ods`）：桌面与网页端使用内嵌离线 `pdfjs-dist` 画布分页与缩放渲染 PDF；Word 文档在交由 `docx-preview` 排版前自动提取 OOXML 数学公式（`<m:oMath>` / `<m:oMathPara>`，覆盖上下标 `sSubSup`、重音 `acc`、上下划线、分式、根式、括号定界符、大型运算符、矩阵与函数等）并转换为标准 W3C MathML Core 原生渲染，避免 `docx-preview` 内置解析丢弃或错位渲染公式，并支持缩放（旧版 `.doc` 二进制文件明确提示转换 `.docx`，不伪装预览）；使用 `xlsx` 解析多工作表、合并单元格与列宽并提供切换标签与双轴固定表头表格预览；移动端原生端支持 Excel 多表网格及 iOS PDF 原生 WebView 预览。服务端文件读取同步为上述文档返回准确 MIME 类型，继续保留 `binary` 预览只读约束。
 - 桌面端 HTML/HTM 文件的文件菜单、正文工具栏及助手回复中的文件超链接右键菜单提供“在内置浏览器打开”和“在默认浏览器打开”；普通网页超链接右键也提供这两种入口。HTML 使用按工作区隔离的本机临时 HTTP 地址，CSS、脚本、图片与字体等相对或根路径资源经已有主机连接读取，本地与远端统一，不将 Ubuntu 路径当作本机文件。服务仅监听回环地址，通过随机入口和 HttpOnly 授权限制访问，只接受读取请求，阻止隐藏文件及越界路径，单资源上限 20 MiB；预览内容不获得主窗口 IPC 权限。关闭所属 Paseo 窗口会释放服务，断线或资源读取失败在预览页面显示错误，可重新连接后刷新。网页和移动端明确提示使用桌面应用，不偷偷打开本机文件协议。
 
-- 打开右侧文件面板时只为当前工作区根目录建立一次递归观察；该面板直接跟随文件系统而不依赖 Git 状态，已跟踪文件、未跟踪文件以及被 `.gitignore` 忽略的文件发生新增、修改、删除和重命名时都会触发刷新。事件会在写入停止 150 毫秒后合并，持续写入时最长每 1 秒发送一次，并携带本批次发生变化的工作区相对路径；客户端据此重新读取变化文件所在目录及完整祖先链，即使子目录当前收起或尚未显示也不会停留在旧快照。不为每个子目录分别建立观察器，也不使用轮询；隐藏文件是否出现在列表中只由文件面板的显示设置决定，不影响变化事件触发刷新。
+- 打开右侧文件面板时只为当前工作区根目录建立一次递归观察；该面板直接跟随文件系统而不依赖 Git 状态，已跟踪文件、未跟踪文件以及被 `.gitignore` 忽略的文件发生新增、修改、删除和重命名时都会触发刷新。事件会在写入停止 150 毫秒后合并，持续写入时最长每 1 秒发送一次，并携带本批次发生变化的工作区相对路径；客户端据此重新读取变化文件所在目录及完整祖先链，即使子目录当前收起或尚未显示也不会停留在旧快照。不为每个子目录分别建立观察器，也不使用轮询；隐藏文件是否出现在列表中只由文件面板的显示设置决定，不影响变化事件触发刷新。服务端面向工作区的文件监听、文件树读写、目录补全、项目图标扫描与文件下载在 Electron 守护进程下统一通过未打 ASAR 补丁的 `original-fs` 访问（非 Electron 环境自动回退 `node:fs`），将工作区内的 `*.asar` 视为普通二进制文件而非虚拟目录，避免打开或打包 Electron 项目时常驻锁死 `app.asar` 句柄。
 - 自动刷新会先读取父目录再读取受影响的深层目录；手动刷新则重新读取根目录、当前展开目录和已经缓存的收起目录，不再要求先展开子文件夹。已经删除或重命名的旧路径不会继续请求，其展开记忆及下级路径会一并移除。关闭隐藏文件时不会为隐藏目录执行无用读取，文件大小和修改时间也会随外部编辑更新。文件和目录行的三点菜单会阻止点击继续传给父行，打开菜单不会同时切换目录展开状态或因行重绘立即关闭。
 - 首次订阅和断线重订阅确认后都会立即执行一次权威刷新，覆盖观察器建立期间恰好新增文件的竞态；自动刷新在后台更新目录，不切换目录箭头或列表加载状态，目录图标槽保持固定尺寸。每条客户端目录订阅拥有独立的串行刷新队列：刷新期间到达的新变化会在本轮结束后继续处理，旧客户端或旧工作区订阅即使仍有请求未返回，也不能挡住新订阅；已经失效的旧请求不会再覆盖当前目录。客户端断线重连后使用原订阅标识恢复目录观察；关闭面板、切换工作区和释放连接时会取消订阅，服务端等待递归观察器完成所有扫描、待发事件和原生句柄释放后再确认。观察启动或运行失败会返回明确错误并记录完整异常，不会静默退回轮询。
 - 已打开文件的正文继续使用独立的单文件变化订阅；其断线重订阅和取消失败不再被静默忽略。旧守护进程未声明目录观察能力时保留原有手动刷新，不发送其无法识别的新请求。
@@ -623,6 +623,7 @@
 - `packages/server/src/server/session/files/workspace-files-session.ts`
 - `packages/server/src/server/file-observer/`
 - `packages/server/src/server/file-explorer/service.ts`
+- `packages/server/src/utils/workspace-fs.ts`
 - `packages/desktop/src/features/workspace-preview/`
 - `packages/protocol/src/workspace-preview.ts`
 
@@ -751,7 +752,7 @@
 - 将 Antigravity CLI（提供方标识 `agy`，默认启动命令 `agy acp`）作为内置 ACP 提供方接入 Paseo，支持在新建会话、模型选择器、状态页、诊断与会话导入中开箱即用；支持衍生配置档案（`extends: "agy"`），未安装 `agy` 的主机在可用性检测阶段直接标记为不可用，不启动 ACP 子进程。Windows 上除检查 `PATH` 外还会检查 `%LOCALAPPDATA%\agy\bin\agy.exe`。
 - 模型目录优先消费 `agy acp` 返回的 `configOptions`（基础模型与逐模型 `thought_level`），过滤旧版扁平 `<model>-<effort>` 重复项，并在单次探测会话内逐个模型读取对应的思考强度选项（支持 `low`/`medium`/`high`/`xhigh` 以及无思考强度的模型）；切换模型后同步更新或清除不再适用的 `thinkingOptionId`。
 - 完整支持 Antigravity 的 `default`、`accept-edits`、`auto`、`plan` 四种原生模式及衍生 `allow-all`（Allow All）无审批模式：`allow-all` 使用原生 `default` 承载，由 Paseo 在当前会话自动批准 ACP 工具与命令权限请求，不依赖 Auto 的系统沙箱或开通条件，也不修改全局权限设置。审批策略仅在原生模式切换成功后生效，失败保留原策略；切换模型、更新思考强度及恢复会话时保留已选 Allow All，成功切回其他模式后按该原生模式审批。原生 Auto 仍遵守 Antigravity 自身的沙箱限制，不做静默替换。通过 `_meta.antigravity.systemPrompt.append` 注入 Paseo 会话与守护进程系统提示词；监听 ACP `usage_update` 实时同步上下文窗口占用与用量。
-- 导入会话列表、恢复与工具快照均兼容并规范化 Windows 驱动器 URI 路径（如 `/C:/...`、`/e%3A/...`、`file:///D:/...`），并在按工作目录筛选导入会话时规避 `agy acp` 忽略服务端 `cwd` 参数导致的提前截断；工具快照同时兼容 Antigravity 的 PascalCase 输入字段（`Path`、`CommandLine`、`Cwd` 等）与 `exit_code` 输出字段。原生认证仍由本机 `agy` 凭据管理，ACP 不额外暴露原生会话改名与回退接口。
+- 导入会话列表、恢复与工具快照均兼容并规范化 Windows 驱动器 URI 路径（如 `/C:/...`、`/e%3A/...`、`file:///D:/...`），并在按工作目录筛选导入会话时规避 `agy acp` 忽略服务端 `cwd` 参数导致的提前截断；工具快照同时兼容 Antigravity 的 PascalCase 输入字段（`Path`、`CommandLine`、`Cwd` 等）与 `exit_code` 输出字段。对于 ACP 中 `kind` 为 `"other"`（常见于各类 MCP 扩展工具）的调用，服务端与协议展示层优先使用真实的 `title` 或 `toolSummary` 作为工具名称与摘要（同时兼容既有历史记录），保留英文缩写大小写且不重复显示相同标题与摘要，不再笼统展示为 `Other`。原生认证仍由本机 `agy` 凭据管理，ACP 不额外暴露原生会话改名与回退接口。
 - 当 Antigravity CLI 因网络波动触发重试或重试耗尽时，Paseo 不再把伴随 `⚠` 网络/流中断告警或未完成工具调用的 `stopReason: "end_turn"` 误判为任务完成：明确终态网络错误直接转为 `turn_failed`；重试中告警或仍有运行中工具/待审批权限时暂缓收口等待续流，恢复后续推流则无缝保持运行态直至真正完成，超时无续流则按 `turn_failed` 结束；若静默重试提前结束 `session/prompt` 后后台继续推送活跃事件，自动开启自治运行回合恢复运行态直至工具与流式输出落定。
 
 主要涉及：
@@ -759,6 +760,7 @@
 - `packages/protocol/src/provider-manifest.ts`
 - `packages/protocol/src/provider-config.ts`
 - `packages/protocol/src/provider-icon-names.ts`
+- `packages/protocol/src/tool-call-display.ts`
 - `packages/server/src/server/persisted-config.ts`
 - `packages/server/src/server/agent/provider-launch-config.ts`
 - `packages/server/src/server/agent/provider-registry.ts`

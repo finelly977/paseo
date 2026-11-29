@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { workspaceFsPromises } from "../../../utils/workspace-fs.js";
 import type {
   FileChange,
   FileChangeType,
@@ -15,6 +15,8 @@ import type {
 } from "./contracts.js";
 import type { ObserverPaths } from "./paths.js";
 import { toError } from "./paths.js";
+
+const { stat } = workspaceFsPromises;
 
 const EVENT_BATCH_DELAY_MS = 10;
 

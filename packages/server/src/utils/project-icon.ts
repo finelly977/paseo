@@ -1,5 +1,7 @@
-import { readdir, readFile, stat } from "fs/promises";
 import { extname, join } from "path";
+import { workspaceFsPromises } from "./workspace-fs.js";
+
+const { readdir, readFile, stat } = workspaceFsPromises;
 
 /**
  * Icon file patterns to search for, in priority order.

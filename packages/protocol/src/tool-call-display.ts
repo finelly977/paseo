@@ -39,7 +39,7 @@ function humanizeToolName(name: string): string {
       return humanizeToolName(leaf);
     }
   }
-  if (/[:./]/.test(trimmed) || trimmed.includes("__")) {
+  if (/[:./\s]/.test(trimmed) || trimmed.includes("__")) {
     return trimmed;
   }
 
@@ -139,8 +139,41 @@ function buildCanonicalDetailDisplay(input: ToolCallDisplayInput): DetailDisplay
   }
 }
 
+function readExplicitToolSummary(input: ToolCallDisplayInput): string | undefined {
+  if (input.detail.type !== "unknown" || !isRecord(input.detail.input)) {
+    return undefined;
+  }
+  return readString(input.detail.input.toolSummary)?.trim() || undefined;
+}
+
+function resolveOtherToolDisplay(input: ToolCallDisplayInput): DetailDisplay {
+  const metadataTitle = isRecord(input.metadata)
+    ? readString(input.metadata.title)?.trim()
+    : undefined;
+  const meaningfulTitle =
+    metadataTitle && metadataTitle.toLowerCase() !== "other" ? metadataTitle : undefined;
+  const rawInput =
+    input.detail.type === "unknown" && isRecord(input.detail.input) ? input.detail.input : null;
+  const toolSummary = readExplicitToolSummary(input);
+  const explicitToolName = rawInput
+    ? (readString(rawInput.toolName)?.trim() ?? readString(rawInput.tool_name)?.trim())
+    : undefined;
+
+  const chosenName = meaningfulTitle ?? explicitToolName ?? toolSummary;
+  if (!chosenName) {
+    return {};
+  }
+  return {
+    displayName: humanizeToolName(chosenName),
+    ...(toolSummary ? { summary: toolSummary } : {}),
+  };
+}
+
 function buildUnknownDetailOverride(input: ToolCallDisplayInput): DetailDisplay {
   const lowerName = input.name.trim().toLowerCase();
+  if (lowerName === "other") {
+    return resolveOtherToolDisplay(input);
+  }
   if (input.detail.type === "unknown" && lowerName === "task") {
     return {
       displayName: "Task",
@@ -158,6 +191,10 @@ function buildUnknownDetailOverride(input: ToolCallDisplayInput): DetailDisplay 
       summary: input.detail.type === "plain_text" ? readString(input.detail.label) : undefined,
     };
   }
+  const explicitSummary = readExplicitToolSummary(input);
+  if (explicitSummary) {
+    return { summary: explicitSummary };
+  }
   return {};
 }
 
@@ -168,7 +205,11 @@ export function buildToolCallDisplayModel(input: ToolCallDisplayInput): ToolCall
     unknownDetailOverride.displayName ??
     canonicalDisplay.displayName ??
     humanizeToolName(input.name);
-  const summary = unknownDetailOverride.summary ?? canonicalDisplay.summary;
+  const rawSummary = unknownDetailOverride.summary ?? canonicalDisplay.summary;
+  const summary =
+    rawSummary && rawSummary.trim().toLowerCase() !== displayName.trim().toLowerCase()
+      ? rawSummary
+      : undefined;
   const errorText = input.status === "failed" ? formatErrorText(input.error) : undefined;
 
   return {
