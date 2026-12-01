@@ -68,6 +68,7 @@ interface AutoSubmitConfig {
   model: string | null;
   codexProviderInjectionId: string | null;
   thinkingOptionId: string | null;
+  orchestrationPresetId: string | null;
   featureValues: Record<string, unknown>;
   nativeFork: NativeForkSource | null;
 }
@@ -79,6 +80,7 @@ function resolveAutoSubmitConfig(
     model?: string | null;
     codexProviderInjectionId?: string | null;
     thinkingOptionId?: string | null;
+    orchestrationPresetId?: string | null;
     featureValues?: Record<string, unknown>;
     nativeFork?: NativeForkSource;
   } | null,
@@ -90,6 +92,7 @@ function resolveAutoSubmitConfig(
     model: pending.model ?? null,
     codexProviderInjectionId: pending.codexProviderInjectionId ?? null,
     thinkingOptionId: pending.thinkingOptionId ?? null,
+    orchestrationPresetId: pending.orchestrationPresetId ?? null,
     featureValues: pending.featureValues ?? {},
     nativeFork: pending.nativeFork ?? null,
   };
@@ -190,6 +193,17 @@ function buildNativeForkRequest(input: {
   };
 }
 
+function resolveDraftOrchestrationPresetId(input: {
+  autoSubmitConfig: AutoSubmitConfig | null;
+  composerState: { orchestrationPresetId: string | null };
+}): string | undefined {
+  return (
+    input.autoSubmitConfig?.orchestrationPresetId ??
+    input.composerState.orchestrationPresetId ??
+    undefined
+  );
+}
+
 function resolveDraftCreateAgentConfig(input: {
   cwd: string;
   autoSubmitConfig: AutoSubmitConfig | null;
@@ -199,6 +213,7 @@ function resolveDraftCreateAgentConfig(input: {
     modeOptions: readonly { id: string }[];
     effectiveModelId: string | null;
     codexProviderInjectionId: string | null;
+    orchestrationPresetId: string | null;
     effectiveThinkingOptionId: string | null;
     featureValues: Record<string, unknown> | undefined;
   };
@@ -225,6 +240,10 @@ function resolveDraftCreateAgentConfig(input: {
     }),
     thinkingOptionId:
       autoSubmitConfig?.thinkingOptionId ?? (composerState.effectiveThinkingOptionId || undefined),
+    orchestrationPresetId: resolveDraftOrchestrationPresetId({
+      autoSubmitConfig,
+      composerState,
+    }),
     featureValues: autoSubmitConfig?.featureValues ?? composerState.featureValues,
   });
 }
@@ -246,6 +265,7 @@ async function submitDraftCreateRequest(input: {
     modeOptions: readonly { id: string }[];
     effectiveModelId: string | null;
     codexProviderInjectionId: string | null;
+    orchestrationPresetId: string | null;
     effectiveThinkingOptionId: string | null;
     featureValues: Record<string, unknown> | undefined;
   };
@@ -324,6 +344,7 @@ function buildDraftAgentSnapshot(input: {
   composerState: {
     effectiveModelId: string | null;
     effectiveThinkingOptionId: string | null;
+    orchestrationPresetId: string | null;
     modeOptions: readonly { id: string }[];
     selectedMode: string;
     selectedProvider: string | null;
@@ -367,6 +388,8 @@ function buildDraftAgentSnapshot(input: {
     model,
     features: composerState.agentControls.features,
     thinkingOptionId,
+    orchestrationPresetId:
+      autoSubmitConfig?.orchestrationPresetId ?? composerState.orchestrationPresetId ?? null,
     parentAgentId: null,
     labels: {},
   };
@@ -476,6 +499,7 @@ export function WorkspaceDraftAgentTab({
       initialValues: draftInitialValues,
       initialFeatureValues: draftSetup?.featureValues,
       initialCodexProviderInjectionId: draftSetup?.codexProviderInjectionId,
+      initialOrchestrationPresetId: draftSetup?.orchestrationPresetId,
       isVisible: true,
       onlineServerIds,
       lockedWorkingDir: draftWorkingDirectory ?? undefined,

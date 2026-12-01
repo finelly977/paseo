@@ -1,5 +1,5 @@
 import { COMPACT_LABEL_DATASET } from "@/styles/compact-label";
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import {
   View,
   Text,
@@ -18,6 +18,7 @@ import { isWeb } from "@/constants/platform";
 import {
   areQuestionsAnswered,
   buildQuestionFormAnswers,
+  buildStructuredQuestionFormAnswers,
   isQuestionAnswered,
   parseQuestionFormQuestions,
   questionShowsTextInput,
@@ -334,6 +335,13 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
   const [respondingAction, setRespondingAction] = useState<"submit" | "dismiss" | null>(null);
   const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
 
+  useEffect(() => {
+    setSelections({});
+    setOtherTexts({});
+    setRespondingAction(null);
+    setActiveQuestionIndex(0);
+  }, [permission.request.id]);
+
   const toggleOption = useCallback(
     (qIndex: number, optIndex: number, multiSelect: boolean) => {
       const current = selections[qIndex] ?? new Set<number>();
@@ -352,12 +360,14 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
       }
 
       setSelections((prev) => ({ ...prev, [qIndex]: next }));
-      setOtherTexts((prev) => {
-        if (!prev[qIndex]) return prev;
-        const nextTexts = { ...prev };
-        delete nextTexts[qIndex];
-        return nextTexts;
-      });
+      if (!multiSelect) {
+        setOtherTexts((prev) => {
+          if (!prev[qIndex]) return prev;
+          const nextTexts = { ...prev };
+          delete nextTexts[qIndex];
+          return nextTexts;
+        });
+      }
 
       if (!multiSelect && next.size > 0 && qIndex === activeQuestionIndex && questions) {
         setActiveQuestionIndex(Math.min(qIndex + 1, questions.length - 1));
@@ -366,15 +376,19 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
     [activeQuestionIndex, questions, selections],
   );
 
-  const setOtherText = useCallback((qIndex: number, text: string) => {
-    setOtherTexts((prev) => ({ ...prev, [qIndex]: text }));
-    if (text.length > 0) {
-      setSelections((prev) => {
-        if (!prev[qIndex] || prev[qIndex].size === 0) return prev;
-        return { ...prev, [qIndex]: new Set<number>() };
-      });
-    }
-  }, []);
+  const setOtherText = useCallback(
+    (qIndex: number, text: string) => {
+      setOtherTexts((prev) => ({ ...prev, [qIndex]: text }));
+      const isMulti = questions?.[qIndex]?.multiSelect === true;
+      if (text.length > 0 && !isMulti) {
+        setSelections((prev) => {
+          if (!prev[qIndex] || prev[qIndex].size === 0) return prev;
+          return { ...prev, [qIndex]: new Set<number>() };
+        });
+      }
+    },
+    [questions],
+  );
 
   const allAnswered = areQuestionsAnswered(questions, selections, otherTexts);
   const resolvedActiveQuestionIndex = questions
@@ -394,6 +408,7 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
       updatedInput: {
         ...permission.request.input,
         answers: buildQuestionFormAnswers(questions, selections, otherTexts),
+        structuredAnswers: buildStructuredQuestionFormAnswers(questions, selections, otherTexts),
       },
     });
   }, [
@@ -415,6 +430,7 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
         updatedInput: {
           ...permission.request.input,
           answers: buildQuestionFormAnswers(questions, selections, otherTexts),
+          structuredAnswers: buildStructuredQuestionFormAnswers(questions, selections, otherTexts),
         },
       });
       return;

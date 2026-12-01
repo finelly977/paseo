@@ -18,6 +18,7 @@ export interface PaseoSubagentRow {
   status: Agent["status"];
   requiresAttention: Agent["requiresAttention"];
   createdAt: Agent["createdAt"];
+  orchestrationRoleName?: string | null;
 }
 
 export interface ProviderSubagentRow {
@@ -45,6 +46,7 @@ const EMPTY_SUBAGENT_ROWS: SubagentRow[] = [];
 const EMPTY_PROVIDER_SUBAGENT_ROWS: ProviderSubagentRow[] = [];
 
 function toSubagentRow(agent: Agent): SubagentRow {
+  const roleName = agent.labels["paseo.orchestrationRoleName"]?.trim() || null;
   return {
     kind: "paseo",
     id: agent.id,
@@ -53,6 +55,7 @@ function toSubagentRow(agent: Agent): SubagentRow {
     status: agent.status,
     requiresAttention: agent.requiresAttention,
     createdAt: agent.createdAt,
+    ...(roleName ? { orchestrationRoleName: roleName } : {}),
   };
 }
 

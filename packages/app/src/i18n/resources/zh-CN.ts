@@ -1,5 +1,6 @@
 import { audioInputSettings } from "./audio-input-settings";
 import { pluginSettings } from "./plugin-settings";
+import { orchestrationPresetMessages } from "./orchestration-presets";
 import type { TranslationResources } from "./en";
 
 export const zhCN: TranslationResources = {
@@ -1878,6 +1879,7 @@ export const zhCN: TranslationResources = {
     hostSections: {
       connections: "连接",
       agents: "Agents",
+      orchestration: orchestrationPresetMessages["zh-CN"].sectionTitle,
       codexProviders: "Codex 服务商",
       workspaces: "Workspaces",
       providers: "Providers",
@@ -1886,6 +1888,7 @@ export const zhCN: TranslationResources = {
       plugins: pluginSettings["zh-CN"].title,
       host: "概览",
     },
+    orchestrationPresets: orchestrationPresetMessages["zh-CN"],
     plugins: pluginSettings["zh-CN"],
     general: {
       title: "通用",

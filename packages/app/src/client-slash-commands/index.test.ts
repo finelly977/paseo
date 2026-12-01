@@ -118,6 +118,7 @@ describe("buildDraftAgentSetup", () => {
       model: "agent-model",
       codexProviderInjectionId: null,
       thinkingOptionId: "think-hard",
+      orchestrationPresetId: null,
       featureValues: {
         "web-search": true,
         effort: "high",

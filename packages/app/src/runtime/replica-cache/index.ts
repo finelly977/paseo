@@ -429,6 +429,7 @@ function serializeAgent(agent: Agent): StoredAgent {
     ...(agent.workspaceId ? { workspaceId: agent.workspaceId } : {}),
     model: agent.model,
     thinkingOptionId: agent.thinkingOptionId ?? null,
+    ...(agent.orchestrationPresetId ? { orchestrationPresetId: agent.orchestrationPresetId } : {}),
     createdAt: agent.createdAt.toISOString(),
     updatedAt: agent.updatedAt.toISOString(),
     lastUserMessageAt: agent.lastUserMessageAt?.toISOString() ?? null,

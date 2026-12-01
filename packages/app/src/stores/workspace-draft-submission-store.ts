@@ -17,6 +17,7 @@ export interface PendingWorkspaceDraftSubmission {
   model?: string;
   codexProviderInjectionId?: string;
   thinkingOptionId?: string;
+  orchestrationPresetId?: string;
   featureValues?: Record<string, unknown>;
   allowEmptyText?: boolean;
   nativeFork?: NativeForkSource;

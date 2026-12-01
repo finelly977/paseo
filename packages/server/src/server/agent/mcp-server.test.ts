@@ -5337,11 +5337,36 @@ describe("agent snapshot MCP serialization", () => {
     expect(structured.agents[0]).not.toHaveProperty("pendingPermissions");
   });
 
-  it("returns archived agent snapshots from storage for get_agent_status", async () => {
+  it.each([
+    {
+      name: "未配置角色",
+      config: { orchestrationPresetId: null, orchestrationRoleId: "", orchestrationRoleName: " " },
+      expected: {},
+    },
+    {
+      name: "编排主会话",
+      config: { orchestrationPresetId: "team" },
+      expected: { orchestrationPresetId: "team" },
+    },
+    {
+      name: "编排辅会话",
+      config: {
+        orchestrationPresetId: "team",
+        orchestrationRoleId: "review",
+        orchestrationRoleName: "评审",
+      },
+      expected: {
+        orchestrationPresetId: "team",
+        orchestrationRoleId: "review",
+        orchestrationRoleName: "评审",
+      },
+    },
+  ])("get_agent_status 返回归档快照：$name", async ({ config, expected }) => {
     const { agentManager, agentStorage, spies } = createTestDeps();
     const record = createStoredRecord({
       id: "archived-agent",
       archivedAt: "2026-04-12T00:00:00.000Z",
+      config,
     });
     spies.agentManager.getAgent.mockReturnValue(null);
     spies.agentStorage.get.mockResolvedValue(record);
@@ -5365,6 +5390,12 @@ describe("agent snapshot MCP serialization", () => {
       }),
     });
     expect(spies.agentStorage.get).toHaveBeenCalledWith("archived-agent");
+    const snapshot = z.record(z.string(), z.unknown()).parse(response.structuredContent.snapshot);
+    expect(
+      Object.fromEntries(
+        Object.entries(snapshot).filter(([key]) => key.startsWith("orchestration")),
+      ),
+    ).toEqual(expected);
   });
 
   it("returns full-detail snapshots from get_agent_status", async () => {
@@ -5432,6 +5463,9 @@ describe("agent snapshot MCP serialization", () => {
       throw new Error(
         `get_agent_status response failed AgentSnapshotPayloadSchema: ${JSON.stringify(parsed.error.issues, null, 2)}`,
       );
+    }
+    for (const key of ["orchestrationPresetId", "orchestrationRoleId", "orchestrationRoleName"]) {
+      expect(snapshot).not.toHaveProperty(key);
     }
     expect(response.structuredContent.status).toBe("idle");
     expect(snapshot).toEqual(

@@ -7,6 +7,7 @@ export function buildWorkspaceDraftAgentConfig(input: {
   model?: string;
   codexProviderInjectionId?: string;
   thinkingOptionId?: string;
+  orchestrationPresetId?: string;
   featureValues?: Record<string, unknown>;
 }): AgentSessionConfig {
   return {
@@ -18,6 +19,7 @@ export function buildWorkspaceDraftAgentConfig(input: {
       ? { codexProviderInjectionId: input.codexProviderInjectionId }
       : {}),
     ...(input.thinkingOptionId ? { thinkingOptionId: input.thinkingOptionId } : {}),
+    ...(input.orchestrationPresetId ? { orchestrationPresetId: input.orchestrationPresetId } : {}),
     ...(input.featureValues ? { featureValues: input.featureValues } : {}),
   };
 }

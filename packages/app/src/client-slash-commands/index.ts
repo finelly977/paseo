@@ -77,6 +77,7 @@ export function buildDraftAgentSetup(agent: Agent): WorkspaceDraftTabSetup {
     model: agent.model ?? agent.runtimeInfo?.model ?? null,
     codexProviderInjectionId: null,
     thinkingOptionId: agent.thinkingOptionId ?? agent.runtimeInfo?.thinkingOptionId ?? null,
+    orchestrationPresetId: agent.orchestrationPresetId ?? null,
     featureValues,
   };
 }

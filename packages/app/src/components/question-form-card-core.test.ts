@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   areQuestionsAnswered,
   buildQuestionFormAnswers,
+  buildStructuredQuestionFormAnswers,
   parseQuestionFormQuestions,
   questionShowsTextInput,
   resolveDismissLabel,
@@ -98,5 +99,53 @@ describe("question form card core", () => {
     expect(buildQuestionFormAnswers(questions, {}, { 0: "custom" })).toEqual({
       Response: "custom",
     });
+  });
+
+  test("preserves multi-select choices alongside custom other text and outputs structuredAnswers", () => {
+    const questions = parseQuestionFormQuestions({
+      questions: [
+        {
+          question: "Select targets",
+          header: "Targets",
+          options: [{ label: "Alpha, v1" }, { label: "Beta" }],
+          allowOther: true,
+          multiSelect: true,
+        },
+      ],
+    });
+
+    if (!questions) throw new Error("questions did not parse");
+    const selections = { 0: new Set([1, 0]) };
+    const otherTexts = { 0: "Gamma" };
+    expect(buildQuestionFormAnswers(questions, selections, otherTexts)).toEqual({
+      Targets: "Alpha, v1, Beta, Gamma",
+    });
+    expect(buildStructuredQuestionFormAnswers(questions, selections, otherTexts)).toEqual([
+      {
+        index: 0,
+        header: "Targets",
+        selectedLabels: ["Alpha, v1", "Beta"],
+        otherText: "Gamma",
+      },
+    ]);
+  });
+
+  test("allows skipping optional choice questions even when custom other input is disabled", () => {
+    const questions = parseQuestionFormQuestions({
+      questions: [
+        {
+          question: "Optional preference",
+          header: "Preference",
+          options: [{ label: "Fast" }, { label: "Safe" }],
+          allowOther: false,
+          allowEmpty: true,
+          multiSelect: false,
+        },
+      ],
+    });
+
+    if (!questions) throw new Error("questions did not parse");
+    expect(questionShowsTextInput(questions[0]!)).toBe(false);
+    expect(areQuestionsAnswered(questions, {}, {})).toBe(true);
   });
 });

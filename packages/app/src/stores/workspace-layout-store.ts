@@ -136,6 +136,7 @@ const WorkspaceDraftTabSetupStorageSchema = z.strictObject({
   model: z.string().nullable(),
   codexProviderInjectionId: z.string().nullable().optional().default(null),
   thinkingOptionId: z.string().nullable(),
+  orchestrationPresetId: z.string().nullable().optional().default(null),
   featureValues: z.record(z.string(), z.union([z.boolean(), z.string(), z.null()])),
 });
 const WorkspaceTabTargetStorageSchema = z.discriminatedUnion("kind", [

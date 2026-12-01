@@ -1,5 +1,6 @@
 import { audioInputSettings } from "./audio-input-settings";
 import { pluginSettings } from "./plugin-settings";
+import { orchestrationPresetMessages } from "./orchestration-presets";
 import type { TranslationResources } from "./en";
 
 export const fr: TranslationResources = {
@@ -1949,6 +1950,7 @@ export const fr: TranslationResources = {
     hostSections: {
       connections: "Relations",
       agents: "Agents",
+      orchestration: orchestrationPresetMessages["fr"].sectionTitle,
       codexProviders: "Codex providers",
       workspaces: "Workspaces",
       providers: "Fournisseurs",
@@ -1957,6 +1959,7 @@ export const fr: TranslationResources = {
       plugins: pluginSettings["fr"].title,
       host: "Aperçu",
     },
+    orchestrationPresets: orchestrationPresetMessages["fr"],
     plugins: pluginSettings["fr"],
     general: {
       title: "Général",

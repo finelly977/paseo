@@ -14,6 +14,13 @@ export interface QuestionFormQuestion {
   dismissLabel?: string;
 }
 
+export interface StructuredQuestionAnswer {
+  index: number;
+  header: string;
+  selectedLabels: string[];
+  otherText?: string;
+}
+
 export type QuestionSelections = Record<number, ReadonlySet<number>>;
 export type QuestionOtherTexts = Record<number, string>;
 
@@ -78,7 +85,7 @@ export function isQuestionAnswered(
   }
 
   if (!questionShowsTextInput(question)) {
-    return false;
+    return question.allowEmpty;
   }
 
   const otherText = otherTexts[qIndex]?.trim();
@@ -111,6 +118,18 @@ export function buildQuestionFormAnswers(
     const q = questions[i];
     const selected = selections[i];
     const otherText = otherTexts[i]?.trim();
+    const labels =
+      selected && selected.size > 0
+        ? Array.from(selected)
+            .sort((left, right) => left - right)
+            .map((idx) => q.options[idx]?.label)
+            .filter((label): label is string => typeof label === "string")
+        : [];
+
+    if (q.multiSelect && questionShowsTextInput(q) && labels.length > 0 && otherText) {
+      answers[q.header] = [...labels, otherText].join(", ");
+      continue;
+    }
 
     if (questionShowsTextInput(q)) {
       if (otherText && otherText.length > 0) {
@@ -123,12 +142,35 @@ export function buildQuestionFormAnswers(
       }
     }
 
-    if (selected && selected.size > 0) {
-      const labels = Array.from(selected).map((idx) => q.options[idx].label);
+    if (labels.length > 0) {
       answers[q.header] = labels.join(", ");
     }
   }
   return answers;
+}
+
+export function buildStructuredQuestionFormAnswers(
+  questions: QuestionFormQuestion[],
+  selections: QuestionSelections,
+  otherTexts: QuestionOtherTexts,
+): StructuredQuestionAnswer[] {
+  return questions.map((q, index) => {
+    const selected = selections[index];
+    const selectedLabels =
+      selected && selected.size > 0
+        ? Array.from(selected)
+            .sort((left, right) => left - right)
+            .map((idx) => q.options[idx]?.label)
+            .filter((label): label is string => typeof label === "string")
+        : [];
+    const trimmedOther = questionShowsTextInput(q) ? otherTexts[index]?.trim() : undefined;
+    return {
+      index,
+      header: q.header,
+      selectedLabels,
+      ...(trimmedOther ? { otherText: trimmedOther } : {}),
+    };
+  });
 }
 
 export function shouldSubmitEmptyOnDismiss(questions: QuestionFormQuestion[]): boolean {

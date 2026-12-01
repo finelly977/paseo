@@ -41,7 +41,8 @@ import type {
   AgentProvider,
 } from "@getpaseo/protocol/agent-types";
 import type { AgentProviderDefinition } from "@getpaseo/protocol/provider-manifest";
-import type { CodexProviderInjection } from "@getpaseo/protocol/messages";
+import type { CodexProviderInjection, OrchestrationPreset } from "@getpaseo/protocol/messages";
+import { router, type Href } from "expo-router";
 import {
   getFeatureHighlightColor,
   getFeatureTooltip,
@@ -72,6 +73,9 @@ import {
 import { CompactModelSheet } from "@/composer/agent-controls/model-sheet";
 import { FastModeIndicator, FastModeToggle } from "./fast-mode-indicator";
 import { CodexProviderInjectionControl } from "@/composer/agent-controls/codex-provider-injection-control";
+import { OrchestrationPresetControl } from "@/composer/agent-controls/orchestration-preset-control";
+import { useOrchestrationPresets } from "@/orchestration-presets/use-orchestration-presets";
+import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 
 interface AgentControlOption {
   id: string;
@@ -110,6 +114,11 @@ interface ControlledAgentControlsProps {
   codexProviderInjections?: readonly CodexProviderInjection[];
   selectedCodexProviderInjectionId?: string | null;
   onSelectCodexProviderInjection?: (injectionId: string, model?: string) => void;
+  orchestrationPresets?: readonly OrchestrationPreset[];
+  selectedOrchestrationPresetId?: string | null;
+  onSelectOrchestrationPreset?: (presetId: string | null) => void;
+  onManageOrchestrationPresets?: () => void;
+  isSwitchingOrchestrationPreset?: boolean;
 }
 
 export interface DraftAgentControlsProps {
@@ -143,6 +152,10 @@ export interface DraftAgentControlsProps {
   codexProviderInjections?: readonly CodexProviderInjection[];
   selectedCodexProviderInjectionId?: string | null;
   onSelectCodexProviderInjection?: (injectionId: string, model?: string) => void;
+  orchestrationPresets?: readonly OrchestrationPreset[];
+  selectedOrchestrationPresetId?: string | null;
+  onSelectOrchestrationPreset?: (presetId: string | null) => void;
+  onManageOrchestrationPresets?: () => void;
 }
 
 interface AgentControlsProps {
@@ -299,6 +312,8 @@ type AgentControlsSlice = {
   model: string | null | undefined;
   features: AgentFeature[] | undefined;
   thinkingOptionId: string | null | undefined;
+  orchestrationPresetId: string | null;
+  parentAgentId: string | null;
   lastUsage: unknown;
 } | null;
 
@@ -318,6 +333,8 @@ function selectAgentControlsSlice(
     model: currentAgent.model,
     features: currentAgent.features,
     thinkingOptionId: currentAgent.thinkingOptionId,
+    orchestrationPresetId: currentAgent.orchestrationPresetId ?? null,
+    parentAgentId: currentAgent.parentAgentId,
     lastUsage: currentAgent.lastUsage,
   };
 }
@@ -547,6 +564,45 @@ function useAgentSelectorModelData(input: {
   };
 }
 
+function buildProviderLabelMap(
+  providers: readonly ProviderSelectorProvider[],
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const item of providers) {
+    map.set(item.id, item.label);
+  }
+  return map;
+}
+
+function DesktopOrchestrationSlot({
+  props,
+}: {
+  props: DesktopAgentControlsContentProps;
+}): ReactElement | null {
+  const providerLabels = useMemo(
+    () => buildProviderLabelMap(props.modelSelectorProviders),
+    [props.modelSelectorProviders],
+  );
+  if (props.orchestrationPresets === undefined || !props.onSelectOrchestrationPreset) {
+    return null;
+  }
+  return (
+    <OrchestrationPresetControl
+      presets={props.orchestrationPresets}
+      selectedPresetId={props.selectedOrchestrationPresetId}
+      currentProvider={props.provider || null}
+      providerLocked={props.providerLocked}
+      providerLabels={providerLabels}
+      onSelectPreset={props.onSelectOrchestrationPreset}
+      onManagePresets={props.onManageOrchestrationPresets}
+      onClose={props.onDropdownClose}
+      disabled={props.disabled}
+      isSwitching={props.isSwitchingOrchestrationPreset}
+      surface="toolbar"
+    />
+  );
+}
+
 function resolveControlledControlCapabilities(input: {
   provider: string;
   providerOptions: AgentControlOption[] | undefined;
@@ -556,6 +612,7 @@ function resolveControlledControlCapabilities(input: {
   onSelectThinkingOption: ((thinkingOptionId: string) => void) | undefined;
   codexProviderInjections: readonly CodexProviderInjection[] | undefined;
   onSelectCodexProviderInjection: ((injectionId: string, model?: string) => void) | undefined;
+  onSelectOrchestrationPreset: ((presetId: string | null) => void) | undefined;
   features: AgentFeature[] | undefined;
   hasMode: boolean;
 }) {
@@ -571,13 +628,15 @@ function resolveControlledControlCapabilities(input: {
     injections: input.codexProviderInjections,
     onSelect: input.onSelectCodexProviderInjection,
   });
-  const hasAnyControl = resolveHasAnyControl({
-    providerOptions: input.providerOptions,
-    canSelectModel,
-    thinkingOptions: input.thinkingOptions,
-    features: input.features,
-    hasMode: input.hasMode,
-  });
+  const hasAnyControl =
+    Boolean(input.onSelectOrchestrationPreset) ||
+    resolveHasAnyControl({
+      providerOptions: input.providerOptions,
+      canSelectModel,
+      thinkingOptions: input.thinkingOptions,
+      features: input.features,
+      hasMode: input.hasMode,
+    });
   return {
     canSelectProvider,
     canSelectModel,
@@ -617,6 +676,11 @@ function ControlledAgentControls({
   codexProviderInjections,
   selectedCodexProviderInjectionId = null,
   onSelectCodexProviderInjection,
+  orchestrationPresets,
+  selectedOrchestrationPresetId = null,
+  onSelectOrchestrationPreset,
+  onManageOrchestrationPresets,
+  isSwitchingOrchestrationPreset = false,
 }: ControlledAgentControlsProps) {
   const { t } = useTranslation();
   const isCompactFormFactor = useIsCompactFormFactor();
@@ -644,6 +708,7 @@ function ControlledAgentControls({
     onSelectThinkingOption,
     codexProviderInjections,
     onSelectCodexProviderInjection,
+    onSelectOrchestrationPreset,
     features,
     hasMode: modeControl !== null && modeControl !== undefined,
   });
@@ -857,6 +922,11 @@ function ControlledAgentControls({
           selectedCodexProviderInjectionId={selectedCodexProviderInjectionId}
           onSelectCodexProviderInjection={onSelectCodexProviderInjection}
           canSelectCodexProviderInjection={canSelectCodexProviderInjection}
+          orchestrationPresets={orchestrationPresets}
+          selectedOrchestrationPresetId={selectedOrchestrationPresetId}
+          onSelectOrchestrationPreset={onSelectOrchestrationPreset}
+          onManageOrchestrationPresets={onManageOrchestrationPresets}
+          isSwitchingOrchestrationPreset={isSwitchingOrchestrationPreset}
         />
       ) : (
         <ComposerControlLayout
@@ -903,6 +973,11 @@ function ControlledAgentControls({
               selectedCodexProviderInjectionId={selectedCodexProviderInjectionId}
               onSelectCodexProviderInjection={onSelectCodexProviderInjection}
               canSelectCodexProviderInjection={canSelectCodexProviderInjection}
+              orchestrationPresets={orchestrationPresets}
+              selectedOrchestrationPresetId={selectedOrchestrationPresetId}
+              onSelectOrchestrationPreset={onSelectOrchestrationPreset}
+              onManageOrchestrationPresets={onManageOrchestrationPresets}
+              isSwitchingOrchestrationPreset={isSwitchingOrchestrationPreset}
             />
           </View>
         </ComposerControlLayout>
@@ -972,6 +1047,11 @@ export interface DesktopAgentControlsContentProps {
   selectedCodexProviderInjectionId: string | null;
   onSelectCodexProviderInjection?: (injectionId: string, model?: string) => void;
   canSelectCodexProviderInjection: boolean;
+  orchestrationPresets?: readonly OrchestrationPreset[];
+  selectedOrchestrationPresetId: string | null;
+  onSelectOrchestrationPreset?: (presetId: string | null) => void;
+  onManageOrchestrationPresets?: () => void;
+  isSwitchingOrchestrationPreset: boolean;
 }
 
 // 浮层状态保留在输入框外层，不能随输入框内部更新重挂。
@@ -1081,6 +1161,7 @@ function DesktopAgentControlsContent(props: DesktopAgentControlsContentProps) {
             <DesktopModelMenuContent controls={props} advanced={advanced} />
           </DropdownMenuContent>
         </DropdownMenu>
+        <DesktopOrchestrationSlot props={props} />
       </View>
     </ComposerControlLayout>
   );
@@ -1125,6 +1206,11 @@ interface SheetAgentControlsContentProps {
   selectedCodexProviderInjectionId: string | null;
   onSelectCodexProviderInjection?: (injectionId: string, model?: string) => void;
   canSelectCodexProviderInjection: boolean;
+  orchestrationPresets?: readonly OrchestrationPreset[];
+  selectedOrchestrationPresetId: string | null;
+  onSelectOrchestrationPreset?: (presetId: string | null) => void;
+  onManageOrchestrationPresets?: () => void;
+  isSwitchingOrchestrationPreset: boolean;
 }
 
 function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
@@ -1163,7 +1249,17 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
     selectedCodexProviderInjectionId,
     onSelectCodexProviderInjection,
     canSelectCodexProviderInjection,
+    orchestrationPresets,
+    selectedOrchestrationPresetId,
+    onSelectOrchestrationPreset,
+    onManageOrchestrationPresets,
+    isSwitchingOrchestrationPreset,
   } = props;
+
+  const providerLabels = useMemo(
+    () => buildProviderLabelMap(modelSelectorProviders),
+    [modelSelectorProviders],
+  );
 
   const thinkingAnchorRef = useRef<View | null>(null);
 
@@ -1215,6 +1311,22 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
       ) : null}
 
       {modeControl ? <AgentModeControl {...modeControl} surface="sheet" /> : null}
+
+      {orchestrationPresets !== undefined && onSelectOrchestrationPreset ? (
+        <OrchestrationPresetControl
+          presets={orchestrationPresets}
+          selectedPresetId={selectedOrchestrationPresetId}
+          currentProvider={provider || null}
+          providerLocked={providerLocked}
+          providerLabels={providerLabels}
+          onSelectPreset={onSelectOrchestrationPreset}
+          onManagePresets={onManageOrchestrationPresets}
+          onClose={onDropdownClose}
+          disabled={disabled}
+          isSwitching={isSwitchingOrchestrationPreset}
+          surface="sheet"
+        />
+      ) : null}
 
       {canSelectCodexProviderInjection &&
       codexProviderInjections &&
@@ -1491,6 +1603,61 @@ function ThinkingComboboxOption({
   );
 }
 
+function useLiveOrchestrationPresetHandler(input: {
+  serverId: string;
+  agentId: string;
+  client: ReturnType<typeof useSessionStore.getState>["sessions"][string]["client"] | null;
+  presets: readonly OrchestrationPreset[] | null;
+  toast: ReturnType<typeof useToast>;
+}) {
+  const { serverId, agentId, client, presets, toast } = input;
+  const { t } = useTranslation();
+  const [isSwitching, setIsSwitching] = useState(false);
+
+  const applyPreset = useCallback(
+    async (presetId: string | null) => {
+      if (!client) return;
+      setIsSwitching(true);
+      try {
+        await client.applyAgentOrchestrationPreset(agentId, presetId);
+        if (presetId) {
+          const matched = presets?.find((item) => item.id === presetId);
+          toast.show(
+            t("settings.orchestrationPresets.switchSuccess", {
+              name: matched?.name ?? presetId,
+            }),
+            { variant: "success" },
+          );
+        } else {
+          toast.show(t("settings.orchestrationPresets.clearSuccess"), { variant: "info" });
+        }
+      } catch (error) {
+        toast.error(toErrorMessage(error));
+      } finally {
+        setIsSwitching(false);
+      }
+    },
+    [agentId, client, presets, t, toast],
+  );
+
+  const handleSelect = useCallback(
+    (presetId: string | null) => {
+      void applyPreset(presetId);
+    },
+    [applyPreset],
+  );
+
+  const handleManage = useCallback(() => {
+    router.push(buildSettingsHostSectionRoute(serverId, "orchestration") as Href);
+  }, [serverId]);
+
+  return {
+    isSwitching,
+    handleSelect,
+    handleManage,
+  };
+}
+
 export const AgentControls = memo(function AgentControls({
   renderControls,
   agentId,
@@ -1585,10 +1752,26 @@ export const AgentControls = memo(function AgentControls({
     snapshotSelectedEntry,
     toast,
   });
+  const { presets: orchestrationPresets, isSupported: orchestrationSupported } =
+    useOrchestrationPresets(serverId);
+  const {
+    isSwitching: isSwitchingOrchestrationPreset,
+    handleSelect: handleSelectOrchestrationPreset,
+    handleManage: handleManageOrchestrationPresets,
+  } = useLiveOrchestrationPresetHandler({
+    serverId,
+    agentId,
+    client,
+    presets: orchestrationPresets,
+    toast,
+  });
 
   if (!agent) {
     return null;
   }
+
+  const showLiveOrchestration =
+    orchestrationSupported && !agent.parentAgentId && orchestrationPresets !== null;
 
   return (
     <ControlledAgentControls
@@ -1615,6 +1798,15 @@ export const AgentControls = memo(function AgentControls({
       modeControl={modeControl}
       modelSelectorServerId={serverId}
       isCompactLayout={isCompactLayout}
+      orchestrationPresets={showLiveOrchestration ? orchestrationPresets : undefined}
+      selectedOrchestrationPresetId={agent.orchestrationPresetId}
+      onSelectOrchestrationPreset={
+        showLiveOrchestration ? handleSelectOrchestrationPreset : undefined
+      }
+      onManageOrchestrationPresets={
+        showLiveOrchestration ? handleManageOrchestrationPresets : undefined
+      }
+      isSwitchingOrchestrationPreset={isSwitchingOrchestrationPreset}
     />
   );
 });
@@ -1650,6 +1842,10 @@ export function DraftAgentControls({
   codexProviderInjections,
   selectedCodexProviderInjectionId = null,
   onSelectCodexProviderInjection,
+  orchestrationPresets,
+  selectedOrchestrationPresetId = null,
+  onSelectOrchestrationPreset,
+  onManageOrchestrationPresets,
 }: DraftAgentControlsProps) {
   const providerOptions = useMemo<AgentControlOption[]>(
     () => modelSelectorProviders.map(({ id, label }) => ({ id, label })),
@@ -1686,6 +1882,17 @@ export function DraftAgentControls({
     [selectedProvider, providerDefinitions, modeOptions, selectedMode, onSelectMode, disabled],
   );
 
+  const defaultManageOrchestrationPresets = useCallback(() => {
+    if (!modelSelectorServerId) return;
+    router.push(buildSettingsHostSectionRoute(modelSelectorServerId, "orchestration") as Href);
+  }, [modelSelectorServerId]);
+
+  const resolvedManageOrchestrationPresets =
+    onManageOrchestrationPresets ??
+    (modelSelectorServerId && onSelectOrchestrationPreset
+      ? defaultManageOrchestrationPresets
+      : undefined);
+
   return (
     <ControlledAgentControls
       isPaneFocused={isPaneFocused}
@@ -1717,6 +1924,10 @@ export function DraftAgentControls({
       codexProviderInjections={codexProviderInjections}
       selectedCodexProviderInjectionId={selectedCodexProviderInjectionId}
       onSelectCodexProviderInjection={onSelectCodexProviderInjection}
+      orchestrationPresets={orchestrationPresets}
+      selectedOrchestrationPresetId={selectedOrchestrationPresetId}
+      onSelectOrchestrationPreset={onSelectOrchestrationPreset}
+      onManageOrchestrationPresets={resolvedManageOrchestrationPresets}
     />
   );
 }

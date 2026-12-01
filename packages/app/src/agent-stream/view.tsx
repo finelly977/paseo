@@ -487,6 +487,7 @@ function buildForkDraftSetup(agent: AgentScreenAgent): WorkspaceDraftTabSetup | 
     model: resolveStreamModel(agent) ?? null,
     codexProviderInjectionId: null,
     thinkingOptionId: agent.thinkingOptionId ?? agent.runtimeInfo?.thinkingOptionId ?? null,
+    orchestrationPresetId: agent.orchestrationPresetId ?? null,
     featureValues,
   };
 }
@@ -2174,6 +2175,9 @@ function collectAgentSetupDiffs(left: AgentScreenAgent, right: AgentScreenAgent)
   if (left.model !== right.model) reasons.push("agent.model");
   if (left.thinkingOptionId !== right.thinkingOptionId) {
     reasons.push("agent.thinkingOptionId");
+  }
+  if (left.orchestrationPresetId !== right.orchestrationPresetId) {
+    reasons.push("agent.orchestrationPresetId");
   }
   if (left.runtimeInfo?.modeId !== right.runtimeInfo?.modeId) {
     reasons.push("agent.runtimeInfo.modeId");

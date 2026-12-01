@@ -812,6 +812,7 @@ interface WorkspaceDraftSubmissionConfig {
   model: string | null;
   codexProviderInjectionId: string | null;
   thinkingOptionId: string | null;
+  orchestrationPresetId: string | null;
   featureValues: Record<string, unknown> | undefined;
   target: WorkspaceTabTarget;
 }
@@ -936,6 +937,7 @@ function buildWorkspaceDraftSetupFromComposer(input: {
     model: input.composerState.effectiveModelId || null,
     codexProviderInjectionId: input.composerState.codexProviderInjectionId,
     thinkingOptionId: input.composerState.effectiveThinkingOptionId || null,
+    orchestrationPresetId: input.composerState.orchestrationPresetId,
     featureValues: input.composerState.featureValues ?? {},
   };
 }
@@ -1039,6 +1041,7 @@ function buildComposerConfig(input: {
     initialValues: buildComposerInitialValues({ workingDir, initialSetup }),
     initialFeatureValues: initialSetup?.featureValues,
     initialCodexProviderInjectionId: initialSetup?.codexProviderInjectionId,
+    initialOrchestrationPresetId: initialSetup?.orchestrationPresetId,
     isVisible: true,
     onlineServerIds: isConnected && serverId ? [serverId] : [],
     lockedWorkingDir: workingDir,
@@ -1073,6 +1076,7 @@ function resolveWorkspaceDraftSubmissionConfig(input: {
       model: initialSetup.model,
       codexProviderInjectionId: initialSetup.codexProviderInjectionId,
       thinkingOptionId: initialSetup.thinkingOptionId,
+      orchestrationPresetId: initialSetup.orchestrationPresetId ?? null,
       featureValues: initialSetup.featureValues,
       target: { kind: "draft", draftId, setup: initialSetup },
     };
@@ -1084,6 +1088,7 @@ function resolveWorkspaceDraftSubmissionConfig(input: {
     model: composerState.effectiveModelId || null,
     codexProviderInjectionId: composerState.codexProviderInjectionId,
     thinkingOptionId: composerState.effectiveThinkingOptionId || null,
+    orchestrationPresetId: composerState.orchestrationPresetId,
     featureValues: composerState.featureValues,
     target: { kind: "draft", draftId },
   };
@@ -1148,6 +1153,9 @@ function submitWorkspaceDraft(input: SubmitDraftInput): void {
       ? { codexProviderInjectionId: submission.codexProviderInjectionId }
       : {}),
     ...(submission.thinkingOptionId ? { thinkingOptionId: submission.thinkingOptionId } : {}),
+    ...(submission.orchestrationPresetId
+      ? { orchestrationPresetId: submission.orchestrationPresetId }
+      : {}),
     ...(submission.featureValues ? { featureValues: submission.featureValues } : {}),
     allowEmptyText: true,
     ...(nativeForkAttachment ? { nativeFork: nativeForkAttachment.source } : {}),

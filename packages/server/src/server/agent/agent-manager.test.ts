@@ -1571,6 +1571,7 @@ async function startAndSteerThroughManager(
     activeTurnBehavior: behavior,
     runOptions: { clientMessageId: "replacement-client" },
   });
+  await manager.waitForAgentRunStart(agent.id);
   return { manager, agentId: agent.id, workdir };
 }
 
@@ -2096,8 +2097,9 @@ test("orders a concurrent replacement after a pending accepted steer", async () 
       }
     })();
     await consumeInitial;
-    await vi.waitFor(() => expect(session.startCount).toBe(2));
+    await manager.waitForAgentRunStart(agent.id);
 
+    expect(session.startCount).toBe(2);
     expect(session.interruptCount).toBe(1);
     expect(
       manager
@@ -4848,6 +4850,7 @@ test("importProviderSession imports the selected session without listing and pub
     env: {
       PASEO_AGENT_ID: imported.id,
       PASEO_AGENT_CWD: workdir,
+      PASEO_WORKSPACE_ID: "ws-imported",
     },
   });
   expect(imported.lifecycle).toBe("idle");

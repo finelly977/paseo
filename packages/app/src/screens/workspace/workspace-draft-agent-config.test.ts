@@ -11,6 +11,7 @@ describe("workspace-draft-agent-config", () => {
         model: "gpt-5.4",
         codexProviderInjectionId: "proxy-provider",
         thinkingOptionId: "high",
+        orchestrationPresetId: "agy-codex",
       }),
     ).toEqual({
       provider: "codex",
@@ -19,6 +20,7 @@ describe("workspace-draft-agent-config", () => {
       model: "gpt-5.4",
       codexProviderInjectionId: "proxy-provider",
       thinkingOptionId: "high",
+      orchestrationPresetId: "agy-codex",
     });
   });
 });

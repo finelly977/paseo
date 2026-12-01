@@ -1,5 +1,6 @@
 import { audioInputSettings } from "./audio-input-settings";
 import { pluginSettings } from "./plugin-settings";
+import { orchestrationPresetMessages } from "./orchestration-presets";
 export const en = {
   audioInput: audioInputSettings["en"],
   common: {
@@ -1911,6 +1912,7 @@ export const en = {
     hostSections: {
       connections: "Connections",
       agents: "Agents",
+      orchestration: orchestrationPresetMessages["en"].sectionTitle,
       codexProviders: "Codex providers",
       workspaces: "Workspaces",
       providers: "Providers",
@@ -1919,6 +1921,7 @@ export const en = {
       plugins: pluginSettings["en"].title,
       host: "Overview",
     },
+    orchestrationPresets: orchestrationPresetMessages["en"],
     plugins: pluginSettings["en"],
     general: {
       title: "General",

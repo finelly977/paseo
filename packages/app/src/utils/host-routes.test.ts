@@ -247,6 +247,7 @@ describe("host settings section slugs", () => {
   it("keeps current host settings sections", () => {
     expect(normalizeHostSectionSlug("connections")).toBe("connections");
     expect(normalizeHostSectionSlug("agents")).toBe("agents");
+    expect(normalizeHostSectionSlug("orchestration")).toBe("orchestration");
     expect(normalizeHostSectionSlug("codex-providers")).toBe("codex-providers");
     expect(normalizeHostSectionSlug("workspaces")).toBe("workspaces");
     expect(normalizeHostSectionSlug("providers")).toBe("providers");
@@ -255,7 +256,6 @@ describe("host settings section slugs", () => {
   });
 
   it("maps old host settings sections to their new names", () => {
-    expect(normalizeHostSectionSlug("orchestration")).toBe("agents");
     expect(normalizeHostSectionSlug("daemon")).toBe("host");
   });
 });

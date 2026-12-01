@@ -1,5 +1,6 @@
 import { audioInputSettings } from "./audio-input-settings";
 import { pluginSettings } from "./plugin-settings";
+import { orchestrationPresetMessages } from "./orchestration-presets";
 import type { TranslationResources } from "./en";
 
 export const ja: TranslationResources = {
@@ -1915,6 +1916,7 @@ export const ja: TranslationResources = {
     hostSections: {
       connections: "接続",
       agents: "エージェント",
+      orchestration: orchestrationPresetMessages["ja"].sectionTitle,
       codexProviders: "Codex providers",
       workspaces: "ワークスペース",
       providers: "プロバイダー",
@@ -1923,6 +1925,7 @@ export const ja: TranslationResources = {
       plugins: pluginSettings["ja"].title,
       host: "概要",
     },
+    orchestrationPresets: orchestrationPresetMessages["ja"],
     plugins: pluginSettings["ja"],
     general: {
       title: "一般",

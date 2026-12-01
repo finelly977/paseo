@@ -99,6 +99,9 @@ export function normalizeWorkspaceDraftTabSetup(
     thinkingOptionId: trimOptionalString(
       typeof record.thinkingOptionId === "string" ? record.thinkingOptionId : null,
     ),
+    orchestrationPresetId: trimOptionalString(
+      typeof record.orchestrationPresetId === "string" ? record.orchestrationPresetId : null,
+    ),
     featureValues: isPlainRecord(record.featureValues) ? { ...record.featureValues } : {},
   };
 }
@@ -174,6 +177,7 @@ function workspaceDraftTabSetupsEqual(
     left.model === right.model &&
     left.codexProviderInjectionId === right.codexProviderInjectionId &&
     left.thinkingOptionId === right.thinkingOptionId &&
+    (left.orchestrationPresetId ?? null) === (right.orchestrationPresetId ?? null) &&
     recordsShallowEqual(left.featureValues, right.featureValues)
   );
 }

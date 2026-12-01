@@ -110,6 +110,7 @@ interface ChatAgentStateShape {
   currentModeId?: Agent["currentModeId"];
   model?: Agent["model"];
   thinkingOptionId?: Agent["thinkingOptionId"];
+  orchestrationPresetId?: Agent["orchestrationPresetId"];
   runtimeInfo?: Agent["runtimeInfo"];
   features?: Agent["features"];
   lastError?: Agent["lastError"] | null;
@@ -160,6 +161,7 @@ function selectChatAgentState(
     currentModeId: agent.currentModeId,
     model: agent.model,
     thinkingOptionId: agent.thinkingOptionId,
+    orchestrationPresetId: agent.orchestrationPresetId ?? null,
     runtimeInfo: agent.runtimeInfo,
     features: agent.features,
     lastError: agent.lastError ?? null,
@@ -187,6 +189,7 @@ function buildChatAgentFromState(
     currentModeId: state.currentModeId,
     model: state.model,
     thinkingOptionId: state.thinkingOptionId,
+    orchestrationPresetId: state.orchestrationPresetId ?? null,
     runtimeInfo: state.runtimeInfo,
     features: state.features,
     lastError: state.lastError ?? null,

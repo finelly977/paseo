@@ -20,11 +20,12 @@ export interface SubagentRowPresentationData {
 export function buildSubagentRowPresentationData(row: SubagentRow): SubagentRowPresentationData {
   const label = resolveRowLabel(row.title);
   const status = presentationStatus(row);
+  const roleName = row.kind === "paseo" ? row.orchestrationRoleName?.trim() || "" : "";
   return {
     key: `${row.kind}_subagent_${row.id}`,
     kind: "agent",
     label: label ?? "",
-    subtitle: "",
+    subtitle: roleName,
     titleState: label ? "ready" : "loading",
     statusBucket: deriveSidebarStateBucket({
       status,

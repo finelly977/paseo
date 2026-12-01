@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { UserComposerAttachment } from "@/attachments/types";
 import type { DraftAgentControlsProps } from "@/composer/agent-controls";
+import { useToastOptional } from "@/contexts/toast-api-context";
 import type { DraftCommandConfig } from "@/hooks/use-agent-commands-query";
 import {
   useAgentFormState,
@@ -24,6 +26,7 @@ import { useDraftStore } from "@/stores/draft-store";
 import { toDraftInputIfReady } from "@/stores/draft-store/state";
 import { useCodexProviderInjections } from "@/codex-provider-injections/use-codex-provider-injections";
 import { resolveDraftCodexProviderInjection } from "@/codex-provider-injections/draft-selection";
+import { useOrchestrationPresets } from "@/orchestration-presets/use-orchestration-presets";
 
 type AttachmentUpdater =
   | UserComposerAttachment[]
@@ -37,6 +40,7 @@ interface AgentInputDraftComposerOptions {
   onlineServerIds?: string[];
   lockedWorkingDir?: string;
   initialCodexProviderInjectionId?: string | null;
+  initialOrchestrationPresetId?: string | null;
 }
 
 interface UseAgentInputDraftInput {
@@ -50,6 +54,7 @@ type DraftComposerState = UseAgentFormStateResult & {
   effectiveThinkingOptionId: string;
   featureValues: Record<string, unknown> | undefined;
   codexProviderInjectionId: string | null;
+  orchestrationPresetId: string | null;
   agentControls: DraftAgentControlsProps;
   commandDraftConfig: DraftCommandConfig | undefined;
 };
@@ -169,11 +174,43 @@ function useDraftCodexProviderInjection(input: {
     [clearSelection, formState],
   );
 
+  const applyInjectionFromPreset = useCallback(
+    (injectionId: string | null, model?: string) => {
+      if (!injectionId) {
+        clearSelection();
+        return;
+      }
+      if (!isSupported || !injections) {
+        clearSelection();
+        return;
+      }
+      const matched = injections.find((item) => item.id === injectionId);
+      if (!matched) {
+        clearSelection();
+        return;
+      }
+      const resolved = resolveDraftCodexProviderInjection({
+        injections,
+        injectionId,
+        ...(model ? { model } : {}),
+      });
+      setSelection({
+        serverId: formState.selectedServerId,
+        injectionId: resolved.injectionId,
+        model: resolved.model,
+      });
+      if (resolved.model) formState.setModelLocally(resolved.model);
+    },
+    [clearSelection, formState, injections, isSupported],
+  );
+
   return useMemo(
     () => ({
       injections: isSupported && injections ? injections : undefined,
       selectedInjectionId,
       selectInjection,
+      applyInjectionFromPreset,
+      clearSelection,
       selectProvider,
       selectModel,
       selectProviderAndModel,
@@ -182,6 +219,8 @@ function useDraftCodexProviderInjection(input: {
         : formState.persistFormPreferences,
     }),
     [
+      applyInjectionFromPreset,
+      clearSelection,
       formState.persistFormPreferences,
       formState.persistFormPreferencesWithoutModel,
       injections,
@@ -192,6 +231,129 @@ function useDraftCodexProviderInjection(input: {
       selectProviderAndModel,
       selectedInjectionId,
     ],
+  );
+}
+
+interface DraftOrchestrationPresetState {
+  serverId: string | null;
+  presetId: string | null;
+}
+
+function useDraftOrchestrationPreset(input: {
+  composerOptions: AgentInputDraftComposerOptions | null;
+  draftKey: string;
+  formState: UseAgentFormStateResult;
+  codexProviderInjection: ReturnType<typeof useDraftCodexProviderInjection>;
+  setFeatureValue: (featureId: string, value: unknown) => void;
+}) {
+  const { composerOptions, draftKey, formState, codexProviderInjection, setFeatureValue } = input;
+  const { t } = useTranslation();
+  const toast = useToastOptional();
+  const { presets, isSupported } = useOrchestrationPresets(formState.selectedServerId);
+  const [selection, setSelection] = useState<DraftOrchestrationPresetState>(() => ({
+    serverId: composerOptions?.initialServerId ?? null,
+    presetId: composerOptions?.initialOrchestrationPresetId ?? null,
+  }));
+
+  useEffect(() => {
+    setSelection({
+      serverId: formState.selectedServerId,
+      presetId: composerOptions?.initialOrchestrationPresetId ?? null,
+    });
+  }, [composerOptions?.initialOrchestrationPresetId, draftKey, formState.selectedServerId]);
+
+  const selectedPreset = useMemo(() => {
+    if (!isSupported || !presets) return null;
+    if (selection.serverId !== formState.selectedServerId || !selection.presetId) return null;
+    return presets.find((preset) => preset.id === selection.presetId) ?? null;
+  }, [formState.selectedServerId, isSupported, presets, selection]);
+
+  const selectedPresetId = selectedPreset?.id ?? null;
+
+  const selectPreset = useCallback(
+    (presetId: string | null) => {
+      if (!presetId) {
+        setSelection({
+          serverId: formState.selectedServerId,
+          presetId: null,
+        });
+        return;
+      }
+      if (!isSupported || !presets) return;
+      const preset = presets.find((item) => item.id === presetId);
+      if (!preset) return;
+
+      setSelection({
+        serverId: formState.selectedServerId,
+        presetId: preset.id,
+      });
+
+      const primary = preset.primary;
+      if (primary.model) {
+        formState.setProviderAndModelFromUser(primary.provider, primary.model);
+      } else if (primary.provider !== formState.selectedProvider) {
+        formState.setProviderFromUser(primary.provider);
+      }
+      if (primary.modeId) {
+        formState.setModeFromUser(primary.modeId);
+      }
+      if (primary.thinkingOptionId) {
+        formState.setThinkingOptionFromUser(primary.thinkingOptionId);
+      }
+      if (primary.provider === "codex" && primary.codexProviderInjectionId) {
+        codexProviderInjection.applyInjectionFromPreset(
+          primary.codexProviderInjectionId,
+          primary.model,
+        );
+      } else {
+        codexProviderInjection.clearSelection();
+      }
+      if (primary.featureValues) {
+        for (const [featureId, value] of Object.entries(primary.featureValues)) {
+          setFeatureValue(featureId, value);
+        }
+      }
+    },
+    [codexProviderInjection, formState, isSupported, presets, setFeatureValue],
+  );
+
+  const selectProvider = useCallback(
+    (provider: Parameters<typeof formState.setProviderFromUser>[0]) => {
+      if (selectedPreset && selectedPreset.primary.provider !== provider) {
+        setSelection({
+          serverId: formState.selectedServerId,
+          presetId: null,
+        });
+        toast?.show(t("settings.orchestrationPresets.providerChangedCleared"), { variant: "info" });
+      }
+      codexProviderInjection.selectProvider(provider);
+    },
+    [codexProviderInjection, formState.selectedServerId, selectedPreset, t, toast],
+  );
+
+  const selectProviderAndModel = useCallback(
+    (provider: Parameters<typeof formState.setProviderAndModelFromUser>[0], modelId: string) => {
+      if (selectedPreset && selectedPreset.primary.provider !== provider) {
+        setSelection({
+          serverId: formState.selectedServerId,
+          presetId: null,
+        });
+        toast?.show(t("settings.orchestrationPresets.providerChangedCleared"), { variant: "info" });
+      }
+      codexProviderInjection.selectProviderAndModel(provider, modelId);
+    },
+    [codexProviderInjection, formState.selectedServerId, selectedPreset, t, toast],
+  );
+
+  return useMemo(
+    () => ({
+      presets: isSupported && presets ? presets : undefined,
+      selectedPresetId,
+      selectPreset: isSupported && presets ? selectPreset : undefined,
+      selectProvider,
+      selectProviderAndModel,
+    }),
+    [isSupported, presets, selectPreset, selectProvider, selectProviderAndModel, selectedPresetId],
   );
 }
 
@@ -342,6 +504,14 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     initialFeatureValues: composerOptions?.initialFeatureValues,
   });
 
+  const orchestrationPreset = useDraftOrchestrationPreset({
+    composerOptions,
+    draftKey,
+    formState,
+    codexProviderInjection,
+    setFeatureValue: setDraftFeatureValue,
+  });
+
   const commandDraftConfig = useMemo(
     () =>
       composerOptions
@@ -370,14 +540,17 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
         features: draftFeatures,
         onSetFeature: setDraftFeatureValue,
       }),
-      onSelectProvider: codexProviderInjection.selectProvider,
+      onSelectProvider: orchestrationPreset.selectProvider,
       onSelectModel: codexProviderInjection.selectModel,
-      onSelectProviderAndModel: codexProviderInjection.selectProviderAndModel,
+      onSelectProviderAndModel: orchestrationPreset.selectProviderAndModel,
       codexProviderInjections: codexProviderInjection.injections,
       selectedCodexProviderInjectionId: codexProviderInjection.selectedInjectionId,
       onSelectCodexProviderInjection: codexProviderInjection.selectInjection,
+      orchestrationPresets: orchestrationPreset.presets,
+      selectedOrchestrationPresetId: orchestrationPreset.selectedPresetId,
+      onSelectOrchestrationPreset: orchestrationPreset.selectPreset,
     }),
-    [codexProviderInjection, draftFeatures, formState, setDraftFeatureValue],
+    [codexProviderInjection, draftFeatures, formState, orchestrationPreset, setDraftFeatureValue],
   );
 
   const composerState = useMemo<DraftComposerState | null>(() => {
@@ -393,6 +566,7 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
       effectiveThinkingOptionId,
       featureValues: draftFeatureValues,
       codexProviderInjectionId: codexProviderInjection.selectedInjectionId,
+      orchestrationPresetId: orchestrationPreset.selectedPresetId,
       agentControls,
       commandDraftConfig,
     };
@@ -406,6 +580,7 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     codexProviderInjection.selectedInjectionId,
     draftFeatureValues,
     formState,
+    orchestrationPreset.selectedPresetId,
     workingDir,
   ]);
 

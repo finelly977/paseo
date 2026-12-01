@@ -18,6 +18,9 @@ function row(
     status: overrides.status ?? "idle",
     requiresAttention: overrides.requiresAttention ?? false,
     createdAt: overrides.createdAt ?? new Date("2026-04-20T00:00:00.000Z"),
+    ...(overrides.orchestrationRoleName
+      ? { orchestrationRoleName: overrides.orchestrationRoleName }
+      : {}),
   };
 }
 
@@ -164,5 +167,13 @@ describe("buildSubagentRowPresentationData", () => {
       buildSubagentRowPresentationData(row({ id: "a", status: "idle", requiresAttention: true }))
         .statusBucket,
     ).toBe("done");
+  });
+
+  it("exposes orchestrationRoleName as subtitle when present", () => {
+    expect(
+      buildSubagentRowPresentationData(
+        row({ id: "a", title: "Backend task", orchestrationRoleName: "Codex 实施工程师" }),
+      ).subtitle,
+    ).toBe("Codex 实施工程师");
   });
 });

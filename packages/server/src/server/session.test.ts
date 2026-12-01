@@ -1352,6 +1352,7 @@ describe("agent detach RPC", () => {
       agentManager: {
         getAgent,
         detachAgent,
+        refreshNativeSessionTitles: vi.fn().mockResolvedValue(undefined),
       },
       agentStorage: {
         list: vi.fn().mockResolvedValue([]),
@@ -1371,6 +1372,10 @@ describe("agent detach RPC", () => {
       type: "fetch_agents_request",
       requestId: "subscribe-agents",
       subscribe: { subscriptionId: "agents-sub" },
+    });
+    expect(messages).toContainEqual({
+      type: "fetch_agents_response",
+      payload: expect.objectContaining({ subscriptionId: "agents-sub" }),
     });
     messages.splice(0);
 
@@ -5329,7 +5334,9 @@ describe("agent config setters", () => {
     [K in keyof SessionOptions["agentManager"]]?: unknown;
   } {
     return {
+      waitForAgentReload: vi.fn().mockResolvedValue(undefined),
       waitForAgentClose: vi.fn().mockResolvedValue(undefined),
+      waitForBackgroundHistory: vi.fn().mockResolvedValue(undefined),
       touchAgentActivity: vi.fn(() => ({ id: "agent-1" })),
       ...overrides,
     };

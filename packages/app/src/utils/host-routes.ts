@@ -510,6 +510,7 @@ export function isSettingsSectionSlug(value: string): value is SettingsSectionSl
 export const HOST_SECTION_SLUGS = [
   "connections",
   "agents",
+  "orchestration",
   "codex-providers",
   "workspaces",
   "providers",
@@ -522,7 +523,6 @@ export const HOST_SECTION_SLUGS = [
 export type HostSectionSlug = (typeof HOST_SECTION_SLUGS)[number];
 
 const LEGACY_HOST_SECTION_SLUGS: Record<string, HostSectionSlug> = {
-  orchestration: "agents",
   daemon: "host",
 };
 

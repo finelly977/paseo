@@ -49,6 +49,22 @@ function normalizeLabels(labels: Record<string, unknown> | undefined): Record<st
   );
 }
 
+function projectOrchestrationFields(
+  config: Pick<
+    NonNullable<StoredAgentRecord["config"]>,
+    "orchestrationPresetId" | "orchestrationRoleId" | "orchestrationRoleName"
+  >,
+) {
+  const orchestrationPresetId = config.orchestrationPresetId?.trim();
+  const orchestrationRoleId = config.orchestrationRoleId?.trim();
+  const orchestrationRoleName = config.orchestrationRoleName?.trim();
+  return {
+    ...(orchestrationPresetId ? { orchestrationPresetId } : {}),
+    ...(orchestrationRoleId ? { orchestrationRoleId } : {}),
+    ...(orchestrationRoleName ? { orchestrationRoleName } : {}),
+  };
+}
+
 export function resolveEffectiveThinkingOptionId(options: {
   runtimeInfo?: AgentRuntimeInfo | null;
   configuredThinkingOptionId?: string | null;
@@ -113,9 +129,7 @@ export function toAgentPayload(
     provider: agent.provider,
     cwd: agent.cwd,
     ...(agent.workspaceId ? { workspaceId: agent.workspaceId } : {}),
-    orchestrationPresetId: agent.config.orchestrationPresetId,
-    orchestrationRoleId: agent.config.orchestrationRoleId,
-    orchestrationRoleName: agent.config.orchestrationRoleName,
+    ...projectOrchestrationFields(agent.config),
     model: agent.config.model ?? null,
     thinkingOptionId,
     effectiveThinkingOptionId,
@@ -224,9 +238,7 @@ export function buildStoredAgentPayload(
     provider: record.provider,
     cwd: record.cwd,
     ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}),
-    orchestrationPresetId: config.orchestrationPresetId ?? undefined,
-    orchestrationRoleId: config.orchestrationRoleId ?? undefined,
-    orchestrationRoleName: config.orchestrationRoleName ?? undefined,
+    ...projectOrchestrationFields(config),
     model: config.model ?? null,
     thinkingOptionId: config.thinkingOptionId ?? null,
     effectiveThinkingOptionId: resolveEffectiveThinkingOptionId({

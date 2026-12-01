@@ -38,6 +38,7 @@ import {
   Code2,
   Blocks,
   ServerCog,
+  Workflow,
   X,
 } from "lucide-react-native";
 import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
@@ -113,6 +114,7 @@ import {
 import {
   HostConnectionsPage,
   HostAgentsPage,
+  HostOrchestrationPage,
   HostCodexProvidersPage,
   HostSettingsPage,
   HostProvidersPage,
@@ -195,6 +197,11 @@ const HOST_SECTION_ITEMS: HostSectionItem[] = [
   { id: "connections", labelKey: "settings.hostSections.connections", icon: Network },
   { id: "agents", labelKey: "settings.hostSections.agents", icon: Bot },
   {
+    id: "orchestration",
+    labelKey: "settings.hostSections.orchestration",
+    icon: Workflow,
+  },
+  {
     id: "codex-providers",
     labelKey: "settings.hostSections.codexProviders",
     icon: ServerCog,
@@ -215,6 +222,8 @@ function renderHostSettingsContent(
       return <HostConnectionsPage serverId={view.serverId} />;
     case "agents":
       return <HostAgentsPage serverId={view.serverId} />;
+    case "orchestration":
+      return <HostOrchestrationPage serverId={view.serverId} />;
     case "codex-providers":
       return <HostCodexProvidersPage serverId={view.serverId} />;
     case "workspaces":

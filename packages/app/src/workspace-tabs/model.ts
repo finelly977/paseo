@@ -8,6 +8,7 @@ export interface WorkspaceDraftTabSetup {
   model: string | null;
   codexProviderInjectionId: string | null;
   thinkingOptionId: string | null;
+  orchestrationPresetId?: string | null;
   featureValues: Record<string, unknown>;
 }
 

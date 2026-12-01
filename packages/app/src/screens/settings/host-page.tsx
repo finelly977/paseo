@@ -22,6 +22,7 @@ import {
   resolveTerminalProfiles,
 } from "@getpaseo/protocol/terminal-profiles";
 import { CodexProviderInjectionSettings } from "@/codex-provider-injections/codex-provider-injection-settings";
+import { OrchestrationPresetSettings } from "@/orchestration-presets/orchestration-preset-settings";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { AdaptiveRenameModal } from "@/components/rename-modal";
 import { SettingsTextAreaCard } from "@/components/settings-textarea";
@@ -297,6 +298,16 @@ export function HostCodexProvidersPage({ serverId }: { serverId: string }) {
   }
 
   return <CodexProviderInjectionSettings serverId={serverId} />;
+}
+
+export function HostOrchestrationPage({ serverId }: { serverId: string }) {
+  const host = useHostProfile(serverId);
+
+  if (!host) {
+    return <HostNotFound />;
+  }
+
+  return <OrchestrationPresetSettings serverId={serverId} />;
 }
 
 export function HostWorkspacesPage({ serverId }: { serverId: string }) {
