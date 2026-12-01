@@ -22,6 +22,7 @@ import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { SettingsSection } from "@/screens/settings/settings-section";
 import { settingsStyles } from "@/styles/settings";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { COMPACT_LABEL_DATASET } from "@/styles/compact-label";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { toErrorMessage } from "@/utils/error-messages";
 import {
@@ -414,7 +415,7 @@ function OrchestrationPresetRow({
           </Text>
         ) : null}
 
-        <View style={styles.topologyRow}>
+        <View style={styles.topologyRow} dataSet={COMPACT_LABEL_DATASET}>
           <View style={styles.primaryPill}>
             <ProviderChipIcon provider={item.primary.provider} />
             <Text style={styles.primaryPillText} numberOfLines={1}>
@@ -543,7 +544,8 @@ const styles = StyleSheet.create((theme) => ({
   },
   primaryPillText: {
     color: theme.colors.foreground,
-    fontSize: theme.fontSize.xs,
+    fontSize: 12,
+    lineHeight: 16,
     fontWeight: theme.fontWeight.medium,
   },
   workerPillsWrap: {
@@ -565,7 +567,8 @@ const styles = StyleSheet.create((theme) => ({
   },
   workerPillText: {
     color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.xs,
+    fontSize: 12,
+    lineHeight: 16,
   },
   worktreeTag: {
     flexDirection: "row",

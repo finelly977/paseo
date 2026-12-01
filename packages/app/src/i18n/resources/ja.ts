@@ -29,6 +29,9 @@ export const ja: TranslationResources = {
       retry: "再試行",
       search: "検索",
       select: "選択",
+      edit: "編集",
+      remove: "削除",
+      save: "保存",
     },
     placeholders: {
       search: "検索...",
@@ -150,6 +153,7 @@ export const ja: TranslationResources = {
       alreadyLoading: "すでに読み込み中です",
       uploadFailed: "ファイルのアップロードに失敗しました",
       fileTooLarge: "{{fileName}}が大きすぎます（最大{{size}}）",
+      daemonClientDisconnected: "デーモンクライアントが切断されました",
     },
     clientCommands: {
       archiveAgent: "現在のエージェントをアーカイブ",
@@ -468,6 +472,7 @@ export const ja: TranslationResources = {
       previewOpened: "ウェブページを開きました",
       openFile: "ファイルを開く",
       openInFileManager: "ファイルマネージャーで開く",
+      openIn: "{{target}} で開く",
       openInFileManagerFailed: "ファイルマネージャーで開けませんでした",
       copyPath: "パスをコピー",
       download: "ダウンロード",
@@ -624,6 +629,7 @@ export const ja: TranslationResources = {
         reopenClosedSessions: "閉じたセッションを再度開く",
         pinTarget: "ピン留め",
         unpinTarget: "ピン留めを解除",
+        moreActions: "その他の操作",
       },
       explorer: {
         open: "エクスプローラーを開く",
@@ -769,6 +775,8 @@ export const ja: TranslationResources = {
         repository: "リポジトリ",
         changes: "変更",
         stagedChanges: "ステージされた変更",
+        expandSection: "{{section}} を展開",
+        collapseSection: "{{section}} を折りたたむ",
         commitPlaceholder: "「{{branch}}」にコミットするメッセージ",
         commit: "コミット",
         committing: "コミット中...",
@@ -1140,6 +1148,14 @@ export const ja: TranslationResources = {
         openFolderFailed: "Couldn't open folder",
         remove: "プロジェクトを削除",
         removing: "削除中...",
+      },
+      drop: {
+        ariaLabel: "フォルダーをここにドロップしてプロジェクトを追加",
+        overlay: "フォルダーをドロップしてプロジェクトを追加",
+        added: "{{count}} 件のプロジェクトを追加しました",
+        failed: "プロジェクトの追加に失敗しました",
+        noFolder: "プロジェクトとして追加するフォルダーをドロップしてください",
+        noLocalHost: "ドロップされたフォルダーを開くローカルホストがありません",
       },
       confirmations: {
         removeTitle: "プロジェクトを削除しますか？",

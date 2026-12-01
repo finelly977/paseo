@@ -29,6 +29,9 @@ export const fr: TranslationResources = {
       retry: "Réessayer",
       search: "Recherche",
       select: "Sélectionner",
+      edit: "Modifier",
+      remove: "Supprimer",
+      save: "Enregistrer",
     },
     placeholders: {
       search: "Recherche...",
@@ -152,6 +155,7 @@ export const fr: TranslationResources = {
       alreadyLoading: "Déjà en cours de chargement",
       uploadFailed: "Failed to upload file",
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
+      daemonClientDisconnected: "Le client daemon est déconnecté",
     },
     clientCommands: {
       archiveAgent: "Archiver l'agent actuel",
@@ -470,6 +474,7 @@ export const fr: TranslationResources = {
       previewOpened: "Page ouverte",
       openFile: "Ouvrir le fichier",
       openInFileManager: "Ouvrir dans le gestionnaire de fichiers",
+      openIn: "Ouvrir dans {{target}}",
       openInFileManagerFailed: "Impossible d’ouvrir dans le gestionnaire de fichiers",
       copyPath: "Copier le chemin",
       download: "Télécharger",
@@ -626,6 +631,7 @@ export const fr: TranslationResources = {
         reopenClosedSessions: "Rouvrir les sessions fermées",
         pinTarget: "Épingler",
         unpinTarget: "Détacher",
+        moreActions: "Plus d'actions",
       },
       explorer: {
         open: "Ouvrir l'explorateur",
@@ -775,6 +781,8 @@ export const fr: TranslationResources = {
         repository: "Dépôts",
         changes: "Modifications",
         stagedChanges: "Modifications indexées",
+        expandSection: "Développer {{section}}",
+        collapseSection: "Réduire {{section}}",
         commitPlaceholder: "Message à valider sur « {{branch}} »",
         commit: "Valider",
         committing: "Validation...",
@@ -1163,6 +1171,14 @@ export const fr: TranslationResources = {
         openFolderFailed: "Couldn't open folder",
         remove: "Supprimer le projet",
         removing: "Suppression...",
+      },
+      drop: {
+        ariaLabel: "Déposez des dossiers ici pour ajouter des projets",
+        overlay: "Déposez un dossier pour ajouter le projet",
+        added: "{{count}} projet(s) ajouté(s)",
+        failed: "Impossible d'ajouter le projet",
+        noFolder: "Déposez un dossier pour l'ajouter en tant que projet",
+        noLocalHost: "Aucun hôte local disponible pour ouvrir les dossiers déposés",
       },
       confirmations: {
         removeTitle: "Supprimer le projet?",

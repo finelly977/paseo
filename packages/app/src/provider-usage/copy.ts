@@ -1,8 +1,6 @@
 // User-facing copy for the provider-usage surfaces, centralized so localization
-// is a single-file change. INTEGRATION: move these into the i18n resources
-// (a `providerUsage` namespace across all locales) and swap to `t(...)` at the
-// call sites once the feature is wired to data. Kept inline for now because the
-// surfaces are not yet mounted and the locale files are being edited elsewhere.
+// is a single-file change. Keep existing top-level keys stable for tests while
+// providing localized copy for manual-only provider actions.
 export const providerUsageCopy = {
   title: "Plan usage",
   refresh: "Refresh",
@@ -16,3 +14,25 @@ export const providerUsageCopy = {
   retry: "Try again",
   tooltipLoading: "Loading plan usage…",
 } as const;
+
+export function getManualUsageCopy(language?: string | null) {
+  const isZh = (language ?? "").toLowerCase().startsWith("zh");
+  if (isZh) {
+    return {
+      query: "查询额度",
+      querying: "查询中…",
+      refresh: "刷新",
+      retry: "重试",
+      hint: "按需手动查询，不会自动触发 agy /usage。",
+      compactHint: "点击手动查询账号额度",
+    };
+  }
+  return {
+    query: "Check quota",
+    querying: "Checking…",
+    refresh: "Refresh",
+    retry: "Retry",
+    hint: "Checked on demand only — never polled automatically.",
+    compactHint: "Click to check account quota manually",
+  };
+}

@@ -27,6 +27,9 @@ export const en = {
       retry: "Retry",
       search: "Search",
       select: "Select",
+      edit: "Edit",
+      remove: "Remove",
+      save: "Save",
     },
     placeholders: {
       search: "Search...",
@@ -148,6 +151,7 @@ export const en = {
       alreadyLoading: "Already loading",
       uploadFailed: "Failed to upload file",
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
+      daemonClientDisconnected: "Daemon client is disconnected",
     },
     clientCommands: {
       archiveAgent: "Archive the current agent",
@@ -465,6 +469,7 @@ export const en = {
       previewOpened: "Webpage opened",
       openFile: "Open file",
       openInFileManager: "Open in file manager",
+      openIn: "Open in {{target}}",
       openInFileManagerFailed: "Couldn't open in file manager",
       copyPath: "Copy path",
       download: "Download",
@@ -620,6 +625,7 @@ export const en = {
         reopenClosedSessions: "Reopen closed sessions",
         pinTarget: "Pin",
         unpinTarget: "Unpin",
+        moreActions: "More actions",
       },
       explorer: {
         open: "Open explorer",
@@ -766,6 +772,8 @@ export const en = {
         repository: "Repositories",
         changes: "Changes",
         stagedChanges: "Staged Changes",
+        expandSection: "Expand {{section}}",
+        collapseSection: "Collapse {{section}}",
         commitPlaceholder: 'Message to commit on "{{branch}}"',
         commit: "Commit",
         committing: "Committing...",
@@ -1140,6 +1148,14 @@ export const en = {
         openFolderFailed: "Couldn't open folder",
         remove: "Remove project",
         removing: "Removing...",
+      },
+      drop: {
+        ariaLabel: "Drop folders here to add projects",
+        overlay: "Drop folder to add project",
+        added: "Added {{count}} project(s)",
+        failed: "Failed to add project",
+        noFolder: "Drop a folder to add it as a project",
+        noLocalHost: "No local host is available to open dropped folders",
       },
       confirmations: {
         removeTitle: "Remove project?",

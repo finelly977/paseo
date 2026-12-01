@@ -38,7 +38,7 @@ import {
   Code2,
   Blocks,
   ServerCog,
-  Workflow,
+  Layers,
   X,
 } from "lucide-react-native";
 import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
@@ -199,7 +199,7 @@ const HOST_SECTION_ITEMS: HostSectionItem[] = [
   {
     id: "orchestration",
     labelKey: "settings.hostSections.orchestration",
-    icon: Workflow,
+    icon: Layers,
   },
   {
     id: "codex-providers",

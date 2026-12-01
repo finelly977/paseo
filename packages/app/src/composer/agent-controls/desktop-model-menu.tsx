@@ -203,18 +203,27 @@ export function DesktopThinkingMenuContent({ controls }: { controls: Controls })
   );
 }
 
-function MenuFooter({ advanced }: { advanced: ReactNode }) {
-  if (!advanced) return null;
+function MenuFooter({
+  orchestration,
+  advanced,
+}: {
+  orchestration?: ReactNode;
+  advanced: ReactNode;
+}) {
+  if (!orchestration && !advanced) return null;
   return (
     <View style={styles.footer}>
-      <DropdownMenu compact selectionCloseScope="current">
-        <DropdownMenuTrigger accessibilityLabel="更多模型选项" style={styles.more}>
-          <AgentControlIconGlyph icon={Settings2} size={14} />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent side="top" width={250} maxHeight={300} scrollable>
-          {advanced}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      {orchestration ? <View style={styles.footerPrimary}>{orchestration}</View> : null}
+      {advanced ? (
+        <DropdownMenu compact selectionCloseScope="current">
+          <DropdownMenuTrigger accessibilityLabel="更多模型选项" style={styles.more}>
+            <AgentControlIconGlyph icon={Settings2} size={14} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="top" width={250} maxHeight={300} scrollable>
+            {advanced}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
     </View>
   );
 }
@@ -222,9 +231,11 @@ function MenuFooter({ advanced }: { advanced: ReactNode }) {
 /** 当前会话只展示模型；新会话同时保留智能体切换与收藏。 */
 export function DesktopModelMenuContent({
   controls,
+  orchestration,
   advanced,
 }: {
   controls: Controls;
+  orchestration?: ReactNode;
   advanced: ReactNode;
 }) {
   const { height } = useWindowDimensions();
@@ -260,7 +271,8 @@ export function DesktopModelMenuContent({
     : getMenuModelCount(active);
   const showSearch =
     !controls.providerLocked || favoritesOnly || modelCount === null || modelCount > 7;
-  const reservedHeight = (controls.canSelectThinking ? 120 : 0) + (advanced ? 35 : 0);
+  const reservedHeight =
+    (controls.canSelectThinking ? 120 : 0) + (orchestration || advanced ? 38 : 0);
   const menuHeight = resolveDesktopModelMenuHeight(height, modelCount, showSearch, reservedHeight);
   return (
     <View style={styles.menu} testID="desktop-model-picker-content">
@@ -333,7 +345,7 @@ export function DesktopModelMenuContent({
           <DesktopThinkingMenuContent controls={controls} />
         </View>
       ) : null}
-      <MenuFooter advanced={advanced} />
+      <MenuFooter orchestration={orchestration} advanced={advanced} />
     </View>
   );
 }
@@ -408,11 +420,15 @@ const styles = StyleSheet.create((theme) => ({
   footer: {
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    gap: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    gap: 4,
     flexDirection: "row",
     alignItems: "center",
+  },
+  footerPrimary: {
+    flex: 1,
+    minWidth: 0,
   },
   more: {
     width: 24,

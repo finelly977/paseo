@@ -1,31 +1,28 @@
-import { useCallback, useMemo } from "react";
-import { Text, View, type PressableStateCallbackType } from "react-native";
+import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { Pressable, Text, View, type PressableStateCallbackType } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { SlidersHorizontal, Workflow } from "lucide-react-native";
+import { Check, ChevronRight, Layers, Minus, Settings2 } from "lucide-react-native";
 import type { OrchestrationPreset } from "@getpaseo/protocol/messages";
 import { getProviderIcon } from "@/components/provider-icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { AgentControlIconGlyph } from "@/composer/agent-controls/control";
-import { ComposerToolbarGlyph } from "@/composer/agent-controls/glyph";
-import { useComposerControlLayout } from "@/composer/agent-controls/layout-context";
-import {
-  formatOrchestrationWorkersSummary,
-  resolveOrchestrationPresetMatches,
-} from "@/orchestration-presets/orchestration-preset-form";
+import { resolveOrchestrationPresetMatches } from "@/orchestration-presets/orchestration-preset-form";
+import { COMPACT_LABEL_DATASET } from "@/styles/compact-label";
 import type { Theme } from "@/styles/theme";
 
-const ThemedSlidersHorizontal = withUnistyles(SlidersHorizontal);
+const ThemedCheck = withUnistyles(Check);
+const ThemedChevronRight = withUnistyles(ChevronRight);
+const ThemedMinus = withUnistyles(Minus);
+const ThemedSettings2 = withUnistyles(Settings2);
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
-const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
+const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 
 function DynamicProviderIcon({
@@ -43,18 +40,6 @@ function DynamicProviderIcon({
 
 const ThemedDynamicProviderIcon = withUnistyles(DynamicProviderIcon);
 
-function PresetProviderGlyph({ provider, dimmed }: { provider: string; dimmed?: boolean }) {
-  return (
-    <View style={[styles.providerGlyphWrap, dimmed && styles.providerGlyphDimmed]}>
-      <ThemedDynamicProviderIcon
-        provider={provider}
-        size={14}
-        uniProps={dimmed ? mutedColorMapping : foregroundColorMapping}
-      />
-    </View>
-  );
-}
-
 export interface OrchestrationPresetControlProps {
   presets: readonly OrchestrationPreset[];
   selectedPresetId: string | null;
@@ -66,67 +51,142 @@ export interface OrchestrationPresetControlProps {
   onClose?: () => void;
   disabled?: boolean;
   isSwitching?: boolean;
-  surface: "toolbar" | "sheet";
-  showToolbarLabel?: boolean;
+  surface: "menu" | "sheet";
 }
 
-function resolveInteractiveStyle(input: {
-  interactive: boolean;
-  isSheet: boolean;
-  isActivePreset: boolean;
-}) {
-  if (!input.interactive) return null;
-  if (input.isSheet) return styles.sheetRowInteractive;
-  return input.isActivePreset ? styles.toolbarActiveInteractive : styles.toolbarInteractive;
+function formatCompactTopology(
+  preset: OrchestrationPreset,
+  providerLabels?: ReadonlyMap<string, string>,
+): string {
+  const primaryLabel = providerLabels?.get(preset.primary.provider) ?? preset.primary.provider;
+  const workerLabels = Array.from(
+    new Set(
+      preset.workers.map((worker) => providerLabels?.get(worker.provider) ?? worker.provider),
+    ),
+  );
+  return `${primaryLabel} → ${workerLabels.join(" / ")}`;
 }
 
-function resolveControlDisplayValue(input: {
+function resolveTriggerValue(input: {
   isSwitching: boolean;
   selectedPreset: OrchestrationPreset | null;
-  isSheet: boolean;
   switchingLabel: string;
   noneLabel: string;
-  toolbarLabel: string;
 }): string {
   if (input.isSwitching) return input.switchingLabel;
   if (input.selectedPreset) return input.selectedPreset.name;
-  return input.isSheet ? input.noneLabel : input.toolbarLabel;
+  return input.noneLabel;
 }
 
-function resolvePresetItemDescription(input: {
-  preset: OrchestrationPreset;
-  compatible: boolean;
-  primaryLabel: string;
-  topologyLine: string;
-  mismatchHint: string;
-}): string {
-  if (!input.compatible) return input.mismatchHint;
-  if (input.preset.description) {
-    return `${input.preset.description} · ${input.topologyLine}`;
-  }
-  return input.topologyLine;
+function resolveTriggerInteractiveStyle(interactive: boolean, isSheet: boolean) {
+  if (!interactive) return null;
+  return isSheet ? styles.sheetRowInteractive : styles.menuTriggerInteractive;
 }
 
-function OrchestrationControlIcon({
-  isSheet,
-  isSwitching,
-  isActivePreset,
-  size,
-}: {
-  isSheet: boolean;
-  isSwitching: boolean;
-  isActivePreset: boolean;
-  size: number;
-}) {
-  const glyph = isSwitching ? (
-    <ThemedLoadingSpinner size="small" uniProps={mutedColorMapping} />
-  ) : (
-    <AgentControlIconGlyph icon={Workflow} size={size} tone={isActivePreset ? "green" : "muted"} />
+interface PopoverOptionRowProps {
+  testID: string;
+  leading: ReactElement;
+  title: string;
+  subtitle?: string;
+  selected?: boolean;
+  disabled?: boolean;
+  muted?: boolean;
+  onPress: () => void;
+}
+
+function PopoverOptionRow({
+  testID,
+  leading,
+  title,
+  subtitle,
+  selected = false,
+  disabled = false,
+  muted = false,
+  onPress,
+}: PopoverOptionRowProps) {
+  const rowStyle = useCallback(
+    ({ pressed, hovered = false }: PressableStateCallbackType & { hovered?: boolean }) => [
+      styles.optionRow,
+      selected && styles.optionRowSelected,
+      !disabled && (hovered || pressed) && styles.optionRowInteractive,
+      disabled && styles.optionRowDisabled,
+    ],
+    [disabled, selected],
   );
-  if (isSheet) {
-    return <View style={styles.sheetGlyph}>{glyph}</View>;
-  }
-  return <ComposerToolbarGlyph size={size}>{glyph}</ComposerToolbarGlyph>;
+
+  const accessibilityState = useMemo(() => ({ selected, disabled }), [disabled, selected]);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={accessibilityState}
+      disabled={disabled}
+      onPress={onPress}
+      style={rowStyle}
+      testID={testID}
+    >
+      <View style={styles.optionLeading}>{leading}</View>
+      <View style={styles.optionTextBlock}>
+        <Text
+          style={[styles.optionTitle, (muted || disabled) && styles.optionTitleMuted]}
+          numberOfLines={1}
+        >
+          {title}
+        </Text>
+        {subtitle ? (
+          <Text style={styles.optionSubtitle} numberOfLines={1}>
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
+      <View style={styles.optionTrailing}>
+        {selected ? <ThemedCheck size={13} uniProps={foregroundColorMapping} /> : null}
+      </View>
+    </Pressable>
+  );
+}
+
+function PresetOptionRow({
+  preset,
+  selected,
+  compatible,
+  subtitle,
+  onSelect,
+}: {
+  preset: OrchestrationPreset;
+  selected: boolean;
+  compatible: boolean;
+  subtitle: string;
+  onSelect: (presetId: string) => void;
+}) {
+  const handlePress = useCallback(() => {
+    if (!compatible) return;
+    onSelect(preset.id);
+  }, [compatible, onSelect, preset.id]);
+
+  const leading = useMemo(
+    () => (
+      <ThemedDynamicProviderIcon
+        provider={preset.primary.provider}
+        size={13}
+        uniProps={compatible ? foregroundColorMapping : mutedColorMapping}
+      />
+    ),
+    [compatible, preset.primary.provider],
+  );
+
+  return (
+    <PopoverOptionRow
+      testID={`orchestration-preset-option-${preset.id}`}
+      leading={leading}
+      title={preset.name}
+      subtitle={subtitle}
+      selected={selected}
+      disabled={!compatible}
+      muted={!compatible}
+      onPress={handlePress}
+    />
+  );
 }
 
 export function OrchestrationPresetControl({
@@ -141,10 +201,9 @@ export function OrchestrationPresetControl({
   disabled = false,
   isSwitching = false,
   surface,
-  showToolbarLabel = true,
 }: OrchestrationPresetControlProps) {
   const { t } = useTranslation();
-  const { glyphSize } = useComposerControlLayout();
+  const [open, setOpen] = useState(false);
 
   const selectedPreset = useMemo(
     () => presets.find((preset) => preset.id === selectedPresetId) ?? null,
@@ -161,241 +220,264 @@ export function OrchestrationPresetControl({
   );
 
   const isSheet = surface === "sheet";
-  const resolvedGlyphSize = isSheet ? 16 : glyphSize;
-  const toolbarLabel = t("settings.orchestrationPresets.toolbarLabel");
-  const displayValue = resolveControlDisplayValue({
-    isSwitching,
-    selectedPreset,
-    isSheet,
-    switchingLabel: t("settings.orchestrationPresets.switching"),
-    noneLabel: t("settings.orchestrationPresets.noneOption"),
-    toolbarLabel,
-  });
   const isActivePreset = Boolean(selectedPreset);
   const effectiveDisabled = disabled || isSwitching;
+  const label = t("settings.orchestrationPresets.toolbarLabel");
+  const displayValue = resolveTriggerValue({
+    isSwitching,
+    selectedPreset,
+    switchingLabel: t("settings.orchestrationPresets.switching"),
+    noneLabel: t("settings.orchestrationPresets.noneOption"),
+  });
 
   const handleOpenChange = useCallback(
-    (open: boolean) => {
-      if (!open) onClose?.();
+    (nextOpen: boolean) => {
+      setOpen(nextOpen);
+      if (!nextOpen) onClose?.();
     },
     [onClose],
   );
+
   const handleSelectNone = useCallback(() => {
+    setOpen(false);
     onSelectPreset(null);
   }, [onSelectPreset]);
 
+  const handleSelectPreset = useCallback(
+    (presetId: string) => {
+      setOpen(false);
+      onSelectPreset(presetId);
+    },
+    [onSelectPreset],
+  );
+
+  const handleManage = useCallback(() => {
+    setOpen(false);
+    onManagePresets?.();
+  }, [onManagePresets]);
+
   const triggerStyle = useCallback(
-    ({ pressed, hovered = false, open }: PressableStateCallbackType & { open: boolean }) => [
-      isSheet ? styles.sheetRow : styles.toolbarControl,
-      !isSheet && isActivePreset ? styles.toolbarActive : null,
-      !isSheet && !showToolbarLabel && !isActivePreset ? styles.toolbarIconOnly : null,
-      resolveInteractiveStyle({
-        interactive: hovered || pressed || open,
-        isSheet,
-        isActivePreset,
-      }),
+    ({
+      pressed,
+      hovered = false,
+      open: triggerOpen,
+    }: PressableStateCallbackType & { open: boolean }) => [
+      isSheet ? styles.sheetRow : styles.menuTrigger,
+      resolveTriggerInteractiveStyle(hovered || pressed || triggerOpen, isSheet),
       effectiveDisabled ? styles.disabled : null,
     ],
-    [effectiveDisabled, isActivePreset, isSheet, showToolbarLabel],
+    [effectiveDisabled, isSheet],
   );
 
-  const manageIcon = useMemo(
-    () => <ThemedSlidersHorizontal size={14} uniProps={mutedColorMapping} />,
-    [],
-  );
+  const noneIcon = useMemo(() => <ThemedMinus size={13} uniProps={mutedColorMapping} />, []);
+  const manageIcon = useMemo(() => <ThemedSettings2 size={13} uniProps={mutedColorMapping} />, []);
 
-  const showValueText = isSheet || showToolbarLabel || isActivePreset;
-  const valueTextStyle = useMemo(
-    () => [
-      isSheet ? styles.sheetValue : styles.toolbarValue,
-      !isSheet && isActivePreset ? styles.toolbarValueActive : null,
-    ],
-    [isActivePreset, isSheet],
+  const triggerGlyph = isSwitching ? (
+    <ThemedLoadingSpinner size="small" uniProps={mutedColorMapping} />
+  ) : (
+    <AgentControlIconGlyph
+      icon={Layers}
+      size={isSheet ? 16 : 13}
+      tone={isActivePreset ? "foreground" : "muted"}
+    />
   );
 
   return (
-    <DropdownMenu onOpenChange={handleOpenChange}>
+    <DropdownMenu compact open={open} onOpenChange={handleOpenChange}>
       <DropdownMenuTrigger
         disabled={effectiveDisabled}
         style={triggerStyle}
-        accessibilityLabel={`${toolbarLabel}: ${displayValue}`}
+        accessibilityLabel={`${label}: ${displayValue}`}
         testID="agent-orchestration-preset-selector"
       >
-        <OrchestrationControlIcon
-          isSheet={isSheet}
-          isSwitching={isSwitching}
-          isActivePreset={isActivePreset}
-          size={resolvedGlyphSize}
-        />
-        {isSheet ? (
-          <Text style={styles.sheetLabel} numberOfLines={1}>
-            {toolbarLabel}
-          </Text>
-        ) : null}
-        {showValueText ? (
-          <Text style={valueTextStyle} numberOfLines={1}>
-            {displayValue}
-          </Text>
-        ) : null}
+        <View style={isSheet ? styles.sheetGlyph : styles.menuGlyph}>{triggerGlyph}</View>
+        <Text
+          dataSet={isSheet ? undefined : COMPACT_LABEL_DATASET}
+          style={isSheet ? styles.sheetLabel : styles.menuLabel}
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+        <Text
+          dataSet={isSheet ? undefined : COMPACT_LABEL_DATASET}
+          style={[
+            isSheet ? styles.sheetValue : styles.menuValue,
+            !isSheet && isActivePreset ? styles.menuValueActive : null,
+          ]}
+          numberOfLines={1}
+        >
+          {displayValue}
+        </Text>
+        {!isSheet ? <ThemedChevronRight size={13} uniProps={mutedColorMapping} /> : null}
       </DropdownMenuTrigger>
 
       <DropdownMenuContent
-        side="top"
-        align="start"
-        width={304}
-        maxHeight={380}
+        side={isSheet ? "top" : "right"}
+        align={isSheet ? "start" : "end"}
+        offset={6}
+        width={256}
+        maxHeight={340}
         scrollable
+        style={styles.popoverSurface}
         testID="agent-orchestration-preset-menu"
       >
-        <DropdownMenuItem
-          selected={selectedPresetId === null}
-          showSelectedCheck
-          selectedVariant="accent"
-          description={t("settings.orchestrationPresets.noneDescription")}
-          onSelect={handleSelectNone}
-          testID="orchestration-preset-option-none"
-        >
-          {t("settings.orchestrationPresets.noneOption")}
-        </DropdownMenuItem>
+        <View dataSet={COMPACT_LABEL_DATASET} style={styles.popoverBody}>
+          <PopoverOptionRow
+            testID="orchestration-preset-option-none"
+            leading={noneIcon}
+            title={t("settings.orchestrationPresets.noneOption")}
+            selected={selectedPresetId === null}
+            onPress={handleSelectNone}
+          />
 
-        {matches.length > 0 ? <DropdownMenuSeparator /> : null}
+          {matches.length > 0 ? <View style={styles.separator} /> : null}
 
-        {matches.map(({ preset, compatible }) => {
-          const primaryLabel =
-            providerLabels?.get(preset.primary.provider) ?? preset.primary.provider;
-          const workersSummary = formatOrchestrationWorkersSummary(preset.workers, providerLabels);
-          const topologyLine = `${t("settings.orchestrationPresets.summaryPrimary", {
-            provider: primaryLabel,
-          })} → ${t("settings.orchestrationPresets.summaryWorkers", {
-            workers: workersSummary,
-          })}`;
-          const description = resolvePresetItemDescription({
-            preset,
-            compatible,
-            primaryLabel,
-            topologyLine,
-            mismatchHint: t("settings.orchestrationPresets.primaryMismatchHint", {
-              provider: primaryLabel,
-            }),
-          });
+          {matches.map(({ preset, compatible }) => {
+            const primaryLabel =
+              providerLabels?.get(preset.primary.provider) ?? preset.primary.provider;
+            const subtitle = compatible
+              ? formatCompactTopology(preset, providerLabels)
+              : t("settings.orchestrationPresets.primaryMismatchHint", {
+                  provider: primaryLabel,
+                });
 
-          return (
-            <OrchestrationPresetMenuItem
-              key={preset.id}
-              preset={preset}
-              selected={selectedPresetId === preset.id}
-              compatible={compatible}
-              description={description}
-              onSelect={onSelectPreset}
-            />
-          );
-        })}
+            return (
+              <PresetOptionRow
+                key={preset.id}
+                preset={preset}
+                selected={selectedPresetId === preset.id}
+                compatible={compatible}
+                subtitle={subtitle}
+                onSelect={handleSelectPreset}
+              />
+            );
+          })}
 
-        {onManagePresets ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              leading={manageIcon}
-              onSelect={onManagePresets}
-              testID="orchestration-preset-manage"
-            >
-              {t("settings.orchestrationPresets.managePresets")}
-            </DropdownMenuItem>
-          </>
-        ) : null}
+          {onManagePresets ? (
+            <>
+              <View style={styles.separator} />
+              <PopoverOptionRow
+                testID="orchestration-preset-manage"
+                leading={manageIcon}
+                title={t("settings.orchestrationPresets.managePresets")}
+                muted
+                onPress={handleManage}
+              />
+            </>
+          ) : null}
+        </View>
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-function OrchestrationPresetMenuItem({
-  preset,
-  selected,
-  compatible,
-  description,
-  onSelect,
-}: {
-  preset: OrchestrationPreset;
-  selected: boolean;
-  compatible: boolean;
-  description: string;
-  onSelect: (presetId: string) => void;
-}) {
-  const handleSelect = useCallback(() => {
-    if (!compatible) return;
-    onSelect(preset.id);
-  }, [compatible, onSelect, preset.id]);
-
-  const leading = useMemo(
-    () => <PresetProviderGlyph provider={preset.primary.provider} dimmed={!compatible} />,
-    [compatible, preset.primary.provider],
-  );
-
-  return (
-    <DropdownMenuItem
-      selected={selected}
-      showSelectedCheck
-      selectedVariant="accent"
-      disabled={!compatible}
-      muted={!compatible}
-      leading={leading}
-      description={description}
-      onSelect={handleSelect}
-      testID={`orchestration-preset-option-${preset.id}`}
-    >
-      {preset.name}
-    </DropdownMenuItem>
-  );
-}
-
 const styles = StyleSheet.create((theme) => ({
-  toolbarControl: {
-    height: 26,
+  menuTrigger: {
+    flex: 1,
     minWidth: 0,
-    maxWidth: 188,
-    flexShrink: 1,
+    minHeight: 28,
     flexDirection: "row",
     alignItems: "center",
-    gap: theme.spacing[1],
+    gap: theme.spacing[1.5],
     paddingHorizontal: theme.spacing[2],
-    borderRadius: theme.borderRadius.full,
-    borderWidth: 1,
-    borderColor: "transparent",
+    paddingVertical: theme.spacing[1],
+    borderRadius: theme.borderRadius.md,
   },
-  toolbarActive: {
-    backgroundColor: theme.colors.surface2,
-    borderColor: theme.colors.border,
-  },
-  toolbarIconOnly: {
-    width: 26,
-    flexShrink: 0,
-    paddingHorizontal: 0,
-    justifyContent: "center",
-  },
-  toolbarInteractive: {
-    backgroundColor: theme.colors.surface2,
-  },
-  toolbarActiveInteractive: {
+  menuTriggerInteractive: {
     backgroundColor: theme.colors.surface3,
   },
-  toolbarValue: {
-    minWidth: 0,
-    flexShrink: 1,
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.xs,
-    fontWeight: theme.fontWeight.medium,
-  },
-  toolbarValueActive: {
-    color: theme.colors.foreground,
-  },
-  providerGlyphWrap: {
-    width: 16,
-    height: 16,
+  menuGlyph: {
+    width: 14,
+    height: 14,
+    flexShrink: 0,
     alignItems: "center",
     justifyContent: "center",
   },
-  providerGlyphDimmed: {
+  menuLabel: {
+    flexShrink: 0,
+    color: theme.colors.foregroundMuted,
+    fontSize: 12.5,
+    lineHeight: 16,
+  },
+  menuValue: {
+    flex: 1,
+    minWidth: 0,
+    textAlign: "right",
+    color: theme.colors.foregroundMuted,
+    fontSize: 12.5,
+    lineHeight: 16,
+  },
+  menuValueActive: {
+    color: theme.colors.foreground,
+    fontWeight: theme.fontWeight.medium,
+  },
+  popoverSurface: {
+    backgroundColor: theme.colors.surface2,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: theme.borderRadius.lg,
+    paddingVertical: 0,
+  },
+  popoverBody: {
+    padding: 4,
+    gap: 2,
+  },
+  separator: {
+    height: 1,
+    backgroundColor: theme.colors.border,
+    marginVertical: 4,
+    marginHorizontal: 4,
+  },
+  optionRow: {
+    minHeight: 30,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: 5,
+    borderRadius: theme.borderRadius.md,
+  },
+  optionRowSelected: {
+    backgroundColor: theme.colors.surface3,
+  },
+  optionRowInteractive: {
+    backgroundColor: theme.colors.surface3,
+  },
+  optionRowDisabled: {
     opacity: 0.45,
+  },
+  optionLeading: {
+    width: 16,
+    height: 16,
+    flexShrink: 0,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  optionTextBlock: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  optionTitle: {
+    color: theme.colors.foreground,
+    fontSize: 13,
+    lineHeight: 17,
+    fontWeight: theme.fontWeight.normal,
+  },
+  optionTitleMuted: {
+    color: theme.colors.foregroundMuted,
+  },
+  optionSubtitle: {
+    color: theme.colors.foregroundMuted,
+    fontSize: 11.5,
+    lineHeight: 15,
+  },
+  optionTrailing: {
+    width: 16,
+    height: 16,
+    flexShrink: 0,
+    alignItems: "center",
+    justifyContent: "center",
   },
   sheetRow: {
     minHeight: 44,

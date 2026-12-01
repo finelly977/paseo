@@ -29,6 +29,9 @@ export const ar: TranslationResources = {
       retry: "أعد المحاولة",
       search: "يبحث",
       select: "يختار",
+      edit: "تعديل",
+      remove: "إزالة",
+      save: "حفظ",
     },
     placeholders: {
       search: "يبحث...",
@@ -150,6 +153,7 @@ export const ar: TranslationResources = {
       alreadyLoading: "جارٍ التحميل بالفعل",
       uploadFailed: "Failed to upload file",
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
+      daemonClientDisconnected: "عميل الخدمة غير متصل",
     },
     clientCommands: {
       archiveAgent: "أرشفة الوكيل الحالي",
@@ -464,6 +468,7 @@ export const ar: TranslationResources = {
       previewOpened: "تم فتح الصفحة",
       openFile: "افتح الملف",
       openInFileManager: "فتح في مدير الملفات",
+      openIn: "فتح في {{target}}",
       openInFileManagerFailed: "تعذر الفتح في مدير الملفات",
       copyPath: "نسخ المسار",
       download: "تحميل",
@@ -619,6 +624,7 @@ export const ar: TranslationResources = {
         reopenClosedSessions: "إعادة فتح الجلسات المغلقة",
         pinTarget: "تثبيت",
         unpinTarget: "إلغاء التثبيت",
+        moreActions: "مزيد من الإجراءات",
       },
       explorer: {
         open: "افتح المستكشف",
@@ -767,6 +773,8 @@ export const ar: TranslationResources = {
         repository: "المستودعات",
         changes: "التغييرات",
         stagedChanges: "التغييرات المرحلية",
+        expandSection: "توسيع {{section}}",
+        collapseSection: "طي {{section}}",
         commitPlaceholder: 'رسالة للإيداع في "{{branch}}"',
         commit: "إيداع",
         committing: "جارٍ الإيداع...",
@@ -1130,6 +1138,14 @@ export const ar: TranslationResources = {
         openFolderFailed: "Couldn't open folder",
         remove: "إزالة المشروع",
         removing: "جارٍ الإزالة...",
+      },
+      drop: {
+        ariaLabel: "أفلت المجلدات هنا لإضافة المشاريع",
+        overlay: "أفلت المجلد لإضافة المشروع",
+        added: "تمت إضافة {{count}} مشروع",
+        failed: "فشلت إضافة المشروع",
+        noFolder: "أفلت مجلدًا لإضافته كمشروع",
+        noLocalHost: "لا يتوفر مضيف محلي لفتح المجلدات المُفلتة",
       },
       confirmations: {
         removeTitle: "هل تريد إزالة المشروع؟",

@@ -15,6 +15,7 @@ import { KimiQuotaProvider } from "./providers/kimi.js";
 import { MiniMaxQuotaProvider } from "./providers/minimax.js";
 import { ZaiQuotaProvider } from "./providers/zai.js";
 import { ProviderUsageService } from "./service.js";
+import { unavailableUsage } from "./usage.js";
 
 function writeClaudeCredentials(
   dir: string,
@@ -177,6 +178,142 @@ function findProvider(result: { providers: ProviderUsage[] }, providerId: string
 }
 
 describe("ProviderUsageService", () => {
+  function manualFixture() {
+    const idle = {
+      ...unavailableUsage({ providerId: "agy", displayName: "Antigravity" }),
+      manualOnly: true,
+    };
+    const manual = {
+      ...idle,
+      status: "available" as const,
+      windows: [{ id: "5h", label: "Gemini · 5h", usedPct: 22.2 }],
+    };
+    const agy = {
+      ...usageFetcher(manual),
+      manualOnly: true,
+      getIdleUsage: vi.fn(async () => idle),
+      fetchUsage: vi.fn(async () => manual),
+    };
+    const auto = ["claude", "codex"].map((id) => {
+      const usage = unavailableUsage({ providerId: id, displayName: id });
+      return { providerId: id, displayName: id, fetchUsage: vi.fn(async () => usage) };
+    });
+    let now = Date.parse("2026-12-01T07:22:36Z");
+    const service = new ProviderUsageService({
+      logger: createLogger(),
+      fetchers: [...auto, agy],
+      now: () => now,
+    });
+    return {
+      service,
+      agy,
+      auto,
+      manual,
+      idle,
+      advance: (ms: number) => {
+        now += ms;
+      },
+    };
+  }
+
+  it("默认查询和全量强制刷新只探测手动提供方是否可用", async () => {
+    const { service, agy, auto, idle } = manualFixture();
+    for (const options of [undefined, { providers: [] }, { forceRefresh: true }]) {
+      expect(findProvider(await service.listUsage(options), "agy")).toEqual(idle);
+    }
+    expect(agy.fetchUsage).not.toHaveBeenCalled();
+    for (const fetcher of auto) expect(fetcher.fetchUsage).toHaveBeenCalledTimes(2);
+  });
+
+  it("手动提供方没有安装探测接口时只返回不可用占位", async () => {
+    const usage = unavailableUsage({ providerId: "manual", displayName: "Manual" });
+    const fetchUsage = vi.fn(async () => usage);
+    const service = new ProviderUsageService({
+      logger: createLogger(),
+      fetchers: [{ providerId: "manual", displayName: "Manual", manualOnly: true, fetchUsage }],
+    });
+    expect((await service.listUsage({ forceRefresh: true })).providers).toEqual([usage]);
+    expect(fetchUsage).not.toHaveBeenCalled();
+  });
+
+  it("冷缓存时单查 agy 不查询自动提供方，手动结果跨自动刷新周期保留", async () => {
+    const { service, agy, auto, manual, advance } = manualFixture();
+    const targeted = await service.listUsage({ providers: ["AGY"], forceRefresh: true });
+    expect(targeted.providers).toEqual([manual]);
+    for (const fetcher of auto) expect(fetcher.fetchUsage).not.toHaveBeenCalled();
+
+    const full = await service.listUsage();
+    expect(full.providers.map(({ providerId }) => providerId)).toEqual(["claude", "codex", "agy"]);
+    expect(findProvider(full, "agy")).toEqual(manual);
+    advance(5 * 60_000);
+    expect(findProvider(await service.listUsage(), "agy")).toEqual(manual);
+    expect(findProvider(await service.listUsage({ forceRefresh: true }), "agy")).toEqual(manual);
+    for (const fetcher of auto) expect(fetcher.fetchUsage).toHaveBeenCalledTimes(3);
+    expect(agy.fetchUsage).toHaveBeenCalledTimes(1);
+    expect(agy.getIdleUsage).not.toHaveBeenCalled();
+  });
+
+  it("显式查询合并已有结果；更新指定自动提供方不会延长其他提供方的缓存", async () => {
+    const {
+      service,
+      agy,
+      auto: [claude, codex],
+      manual,
+      advance,
+    } = manualFixture();
+    const full = await service.listUsage();
+    advance(4 * 60_000);
+    const updated = { ...findProvider(full, "codex"), planLabel: "Pro" };
+    codex.fetchUsage.mockResolvedValue(updated);
+    const refreshed = await service.listUsage({ providers: ["agy", "Codex"] });
+    expect(refreshed.providers).toEqual([findProvider(full, "claude"), updated, manual]);
+    expect(claude.fetchUsage).toHaveBeenCalledTimes(1);
+    advance(60_000);
+    expect((await service.listUsage()).providers).toEqual(refreshed.providers);
+    expect(claude.fetchUsage).toHaveBeenCalledTimes(2);
+    expect(codex.fetchUsage).toHaveBeenCalledTimes(2);
+    expect(agy.fetchUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it("手动连点和重叠的多提供方请求共用一次查询", async () => {
+    const { service, agy, manual } = manualFixture();
+    const pending = Promise.withResolvers<typeof manual>();
+    agy.fetchUsage.mockReturnValueOnce(pending.promise);
+    const first = service.listUsage({ providers: ["agy", "AGY"], forceRefresh: true });
+    const second = service.listUsage({ providers: ["codex", "Agy"] });
+    expect(agy.fetchUsage).toHaveBeenCalledTimes(1);
+    pending.resolve(manual);
+    for (const result of await Promise.all([first, second]))
+      expect(findProvider(result, "agy")).toEqual(manual);
+
+    await service.listUsage({ providers: ["agy"] });
+    expect(agy.fetchUsage).toHaveBeenCalledTimes(2);
+  });
+
+  it("普通列表正在探测安装状态时，强制列表仍会刷新自动提供方", async () => {
+    const { service, agy, auto, idle } = manualFixture();
+    await service.listUsage();
+    const pending = Promise.withResolvers<typeof idle>();
+    agy.getIdleUsage.mockReturnValueOnce(pending.promise);
+    const ordinary = service.listUsage();
+    const forced = service.listUsage({ forceRefresh: true });
+    pending.resolve(idle);
+    await Promise.all([ordinary, forced]);
+    for (const fetcher of auto) expect(fetcher.fetchUsage).toHaveBeenCalledTimes(2);
+    expect(agy.fetchUsage).not.toHaveBeenCalled();
+  });
+
+  it("较慢的安装探测不会阻塞手动查询或覆盖已经查到的额度", async () => {
+    const { service, agy, manual, idle } = manualFixture();
+    const pending = Promise.withResolvers<typeof idle>();
+    agy.getIdleUsage.mockReturnValueOnce(pending.promise);
+    const automatic = service.listUsage();
+    const targeted = await service.listUsage({ providers: ["agy"] });
+    expect(findProvider(targeted, "agy")).toEqual(manual);
+    pending.resolve(idle);
+    expect(findProvider(await automatic, "agy")).toEqual(manual);
+  });
+
   it("returns arbitrary registered providers and windows as normalized usage data", async () => {
     const service = new ProviderUsageService({
       logger: createLogger(),

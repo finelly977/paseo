@@ -350,10 +350,23 @@ export function HostProvidersPage({ serverId }: { serverId: string }) {
 
 export function HostUsagePage({ serverId }: { serverId: string }) {
   const host = useHostProfile(serverId);
-  const { view: providerUsageView, refresh: refreshProviderUsage } = useProviderUsage(serverId);
+  const {
+    view: providerUsageView,
+    refresh: refreshProviderUsage,
+    refreshProvider: refreshSingleProviderUsage,
+    refreshingProviderIds,
+  } = useProviderUsage(serverId);
   const handleRefresh = useCallback(() => {
     void refreshProviderUsage();
   }, [refreshProviderUsage]);
+  const handleRefreshProvider = useCallback(
+    (providerId: string) => {
+      void refreshSingleProviderUsage(providerId).catch((error) => {
+        console.error("[用量] 手动查询提供商用量失败", providerId, error);
+      });
+    },
+    [refreshSingleProviderUsage],
+  );
 
   if (!host) {
     return <HostNotFound />;
@@ -361,7 +374,12 @@ export function HostUsagePage({ serverId }: { serverId: string }) {
 
   return (
     <View>
-      <ProviderUsageSettingsSection view={providerUsageView} onRefresh={handleRefresh} />
+      <ProviderUsageSettingsSection
+        view={providerUsageView}
+        onRefresh={handleRefresh}
+        onRefreshProvider={handleRefreshProvider}
+        refreshingProviderIds={refreshingProviderIds}
+      />
     </View>
   );
 }

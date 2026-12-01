@@ -3,6 +3,7 @@ import type {
   ProviderUsageFetcherFactoryOptions,
   ProviderUsageFetcherManifestEntry,
 } from "./provider.js";
+import { AgyQuotaProvider } from "./providers/agy.js";
 import { ClaudeQuotaProvider } from "./providers/claude.js";
 import { CodexQuotaProvider } from "./providers/codex.js";
 import { CopilotQuotaProvider } from "./providers/copilot.js";
@@ -28,6 +29,10 @@ export const PROVIDER_USAGE_FETCHERS: readonly ProviderUsageFetcherManifestEntry
         logger: options.logger,
         fetch: options.fetch,
       }),
+  },
+  {
+    providerId: "agy",
+    create: () => new AgyQuotaProvider(),
   },
   {
     providerId: "copilot",

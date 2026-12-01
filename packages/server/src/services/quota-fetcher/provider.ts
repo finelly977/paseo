@@ -6,6 +6,8 @@ export type ProviderApiFetch = typeof fetch;
 export interface ProviderUsageFetcher {
   readonly providerId: string;
   readonly displayName: string;
+  readonly manualOnly?: boolean;
+  getIdleUsage?(): Promise<ProviderUsage> | ProviderUsage;
   fetchUsage(): Promise<ProviderUsage>;
 }
 

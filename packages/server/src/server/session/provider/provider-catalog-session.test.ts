@@ -210,6 +210,22 @@ describe("ProviderCatalogSession", () => {
     });
   });
 
+  it("透传手动额度查询的提供方和刷新选项", async () => {
+    const usage = { fetchedAt: "2026-12-01T00:00:00.000Z", providers: [] };
+    const listUsage = vi.fn(async () => usage);
+    const { subsystem, emitted } = makeSubsystem({ usage: { listUsage } });
+    await subsystem.handleProviderUsageListRequest({
+      type: "provider.usage.list.request",
+      requestId: "u2",
+      forceRefresh: true,
+      providers: ["agy"],
+    });
+    expect(listUsage).toHaveBeenCalledWith({ forceRefresh: true, providers: ["agy"] });
+    expect(emitted).toEqual([
+      { type: "provider.usage.list.response", payload: { ...usage, requestId: "u2" } },
+    ]);
+  });
+
   it("surfaces a usage-list failure as an rpc_error envelope", async () => {
     const { subsystem, emitted } = makeSubsystem({
       usage: {

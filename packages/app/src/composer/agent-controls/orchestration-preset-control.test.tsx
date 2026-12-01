@@ -1,5 +1,5 @@
-import React, { type ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import React, { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { StyleSheet as NativeStyleSheet, type StyleProp, type ViewStyle } from "react-native";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,22 +7,11 @@ import type { OrchestrationPreset } from "@getpaseo/protocol/messages";
 import { darkTheme, type Theme } from "@/styles/theme";
 import { OrchestrationPresetControl } from "./orchestration-preset-control";
 
-interface CapturedMenuItem {
-  testID?: string;
-  label: ReactNode;
-  description?: string;
-  disabled?: boolean;
-  muted?: boolean;
-  selected?: boolean;
-  onSelect?: () => void;
-}
-
 const state = vi.hoisted(() => ({
   theme: null as Theme | null,
   pressed: false,
   hovered: false,
   open: false,
-  items: [] as CapturedMenuItem[],
 }));
 
 vi.mock("react-native-unistyles", () => ({
@@ -46,12 +35,6 @@ vi.mock("react-i18next", () => ({
       if (key === "settings.orchestrationPresets.primaryMismatchHint") {
         return `需新建 ${params?.provider} 会话`;
       }
-      if (key === "settings.orchestrationPresets.summaryPrimary") {
-        return `主：${params?.provider}`;
-      }
-      if (key === "settings.orchestrationPresets.summaryWorkers") {
-        return `辅：${params?.workers}`;
-      }
       return key;
     },
   }),
@@ -63,48 +46,62 @@ vi.mock("@/components/ui/loading-spinner", () => ({
   LoadingSpinner: () => null,
 }));
 vi.mock("./control", () => ({ AgentControlIconGlyph: () => null }));
-vi.mock("./glyph", () => ({ ComposerToolbarGlyph: () => null }));
-vi.mock("./layout-context", () => ({ useComposerControlLayout: () => ({ glyphSize: 16 }) }));
 vi.mock("@/components/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children }: { children: ReactNode }) => children,
   DropdownMenuTrigger: ({
     children,
     style,
     disabled,
+    testID,
   }: {
     children: ReactNode;
     style: (value: typeof state) => StyleProp<ViewStyle>;
     disabled?: boolean;
+    testID?: string;
   }) =>
     React.createElement(
       "button",
-      { type: "button", disabled, style: NativeStyleSheet.flatten(style(state)) },
+      {
+        type: "button",
+        disabled,
+        "data-testid": testID,
+        style: NativeStyleSheet.flatten(style(state)),
+      },
       children,
     ),
-  DropdownMenuContent: ({ children }: { children: ReactNode }) =>
-    React.createElement("div", { "data-menu": "true" }, children),
-  DropdownMenuSeparator: () => null,
-  DropdownMenuItem: ({
-    children,
-    description,
-    disabled,
-    muted,
-    selected,
-    onSelect,
-    testID,
-  }: {
-    children: ReactNode;
-    description?: string;
-    disabled?: boolean;
-    muted?: boolean;
-    selected?: boolean;
-    onSelect?: () => void;
-    testID?: string;
-  }) => {
-    state.items.push({ testID, label: children, description, disabled, muted, selected, onSelect });
-    return null;
-  },
+  DropdownMenuContent: ({ children, testID }: { children: ReactNode; testID?: string }) =>
+    React.createElement("div", { "data-testid": testID }, children),
 }));
+vi.mock("react-native", async () => {
+  const actual = await vi.importActual<typeof import("react-native")>("react-native");
+  return {
+    ...actual,
+    Pressable: ({
+      children,
+      onPress,
+      disabled,
+      testID,
+      accessibilityState,
+    }: {
+      children: ReactNode;
+      onPress?: () => void;
+      disabled?: boolean;
+      testID?: string;
+      accessibilityState?: { selected?: boolean; disabled?: boolean };
+    }) =>
+      React.createElement(
+        "button",
+        {
+          type: "button",
+          disabled,
+          "data-testid": testID,
+          "data-selected": accessibilityState?.selected ? "true" : "false",
+          onClick: disabled ? undefined : onPress,
+        },
+        children,
+      ),
+  };
+});
 
 const PRESETS: OrchestrationPreset[] = [
   {
@@ -137,19 +134,34 @@ const PRESETS: OrchestrationPreset[] = [
   },
 ];
 
+const roots: Root[] = [];
 afterEach(() => {
-  state.items = [];
+  for (const root of roots) act(() => root.unmount());
+  roots.length = 0;
   vi.unstubAllGlobals();
 });
 
+function mountControl(element: ReactNode) {
+  state.theme = darkTheme;
+  const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>");
+  vi.stubGlobal("window", dom.window);
+  vi.stubGlobal("document", dom.window.document);
+  vi.stubGlobal("navigator", dom.window.navigator);
+  vi.stubGlobal("React", React);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  roots.push(root);
+  act(() => root.render(element));
+  return container;
+}
+
 describe("OrchestrationPresetControl", () => {
   it("disables mismatched presets on a live session with a clear hint and allows matching selection", () => {
-    state.theme = darkTheme;
     const onSelectPreset = vi.fn();
     const onManagePresets = vi.fn();
-    vi.stubGlobal("React", React);
 
-    const html = renderToStaticMarkup(
+    const container = mountControl(
       <OrchestrationPresetControl
         presets={PRESETS}
         selectedPresetId="agy-codex"
@@ -164,47 +176,49 @@ describe("OrchestrationPresetControl", () => {
         }
         onSelectPreset={onSelectPreset}
         onManagePresets={onManagePresets}
-        surface="toolbar"
+        surface="menu"
       />,
     );
 
-    const button = new JSDOM(html).window.document.querySelector("button");
-    expect(button?.textContent).toContain("Agy + Codex");
+    const trigger = container.querySelector('[data-testid="agent-orchestration-preset-selector"]');
+    expect(trigger?.textContent).toContain("Agy + Codex");
 
-    const noneItem = state.items.find((item) => item.testID === "orchestration-preset-option-none");
-    const agyItem = state.items.find(
-      (item) => item.testID === "orchestration-preset-option-agy-codex",
+    const noneItem = container.querySelector<HTMLButtonElement>(
+      '[data-testid="orchestration-preset-option-none"]',
     );
-    const claudeItem = state.items.find(
-      (item) => item.testID === "orchestration-preset-option-claude-codex",
+    const agyItem = container.querySelector<HTMLButtonElement>(
+      '[data-testid="orchestration-preset-option-agy-codex"]',
     );
-    const manageItem = state.items.find((item) => item.testID === "orchestration-preset-manage");
+    const claudeItem = container.querySelector<HTMLButtonElement>(
+      '[data-testid="orchestration-preset-option-claude-codex"]',
+    );
+    const manageItem = container.querySelector<HTMLButtonElement>(
+      '[data-testid="orchestration-preset-manage"]',
+    );
 
     expect(agyItem?.disabled).toBe(false);
-    expect(agyItem?.selected).toBe(true);
+    expect(agyItem?.dataset.selected).toBe("true");
+    expect(agyItem?.textContent).toContain("Antigravity → Codex");
     expect(claudeItem?.disabled).toBe(true);
-    expect(claudeItem?.muted).toBe(true);
-    expect(claudeItem?.description).toBe("需新建 Claude 会话");
+    expect(claudeItem?.textContent).toContain("需新建 Claude 会话");
 
-    claudeItem?.onSelect?.();
-    expect(onSelectPreset).not.toHaveBeenCalled();
+    act(() => {
+      claudeItem?.click();
+      agyItem?.click();
+      noneItem?.click();
+      manageItem?.click();
+    });
 
-    agyItem?.onSelect?.();
-    expect(onSelectPreset).toHaveBeenCalledWith("agy-codex");
-
-    noneItem?.onSelect?.();
-    expect(onSelectPreset).toHaveBeenCalledWith(null);
-
-    manageItem?.onSelect?.();
+    expect(onSelectPreset).toHaveBeenCalledTimes(2);
+    expect(onSelectPreset).toHaveBeenNthCalledWith(1, "agy-codex");
+    expect(onSelectPreset).toHaveBeenNthCalledWith(2, null);
     expect(onManagePresets).toHaveBeenCalledTimes(1);
   });
 
   it("enables all presets in draft mode regardless of current provider", () => {
-    state.theme = darkTheme;
     const onSelectPreset = vi.fn();
-    vi.stubGlobal("React", React);
 
-    renderToStaticMarkup(
+    const container = mountControl(
       <OrchestrationPresetControl
         presets={PRESETS}
         selectedPresetId={null}
@@ -222,12 +236,13 @@ describe("OrchestrationPresetControl", () => {
       />,
     );
 
-    const claudeItem = state.items.find(
-      (item) => item.testID === "orchestration-preset-option-claude-codex",
+    const claudeItem = container.querySelector<HTMLButtonElement>(
+      '[data-testid="orchestration-preset-option-claude-codex"]',
     );
     expect(claudeItem?.disabled).toBe(false);
-    expect(claudeItem?.muted).toBe(false);
-    claudeItem?.onSelect?.();
+    act(() => {
+      claudeItem?.click();
+    });
     expect(onSelectPreset).toHaveBeenCalledWith("claude-codex");
   });
 });

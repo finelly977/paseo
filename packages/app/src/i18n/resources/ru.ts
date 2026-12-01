@@ -29,6 +29,9 @@ export const ru: TranslationResources = {
       retry: "Повторить попытку",
       search: "Поиск",
       select: "Выбирать",
+      edit: "Редактировать",
+      remove: "Удалить",
+      save: "Сохранить",
     },
     placeholders: {
       search: "Поиск...",
@@ -150,6 +153,7 @@ export const ru: TranslationResources = {
       alreadyLoading: "Уже загружается",
       uploadFailed: "Failed to upload file",
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
+      daemonClientDisconnected: "Клиент демона отключён",
     },
     clientCommands: {
       archiveAgent: "Архивировать текущего агента",
@@ -469,6 +473,7 @@ export const ru: TranslationResources = {
       previewOpened: "Страница открыта",
       openFile: "Открыть файл",
       openInFileManager: "Открыть в файловом менеджере",
+      openIn: "Открыть в {{target}}",
       openInFileManagerFailed: "Не удалось открыть в файловом менеджере",
       copyPath: "Копировать путь",
       download: "Скачать",
@@ -625,6 +630,7 @@ export const ru: TranslationResources = {
         reopenClosedSessions: "Повторно открыть закрытые сеансы",
         pinTarget: "Закрепить",
         unpinTarget: "Открепить",
+        moreActions: "Другие действия",
       },
       explorer: {
         open: "Открыть проводник",
@@ -773,6 +779,8 @@ export const ru: TranslationResources = {
         repository: "Репозитории",
         changes: "Изменения",
         stagedChanges: "Индексированные изменения",
+        expandSection: "Развернуть {{section}}",
+        collapseSection: "Свернуть {{section}}",
         commitPlaceholder: 'Сообщение для коммита в "{{branch}}"',
         commit: "Зафиксировать",
         committing: "Фиксация...",
@@ -1152,6 +1160,14 @@ export const ru: TranslationResources = {
         openFolderFailed: "Couldn't open folder",
         remove: "Удалить проект",
         removing: "Удаление...",
+      },
+      drop: {
+        ariaLabel: "Перетащите папки сюда, чтобы добавить проекты",
+        overlay: "Отпустите папку, чтобы добавить проект",
+        added: "Добавлено проектов: {{count}}",
+        failed: "Не удалось добавить проект",
+        noFolder: "Перетащите папку, чтобы добавить её как проект",
+        noLocalHost: "Нет доступного локального хоста для открытия папок",
       },
       confirmations: {
         removeTitle: "Удалить проект?",

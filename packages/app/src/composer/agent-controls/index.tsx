@@ -595,10 +595,9 @@ function DesktopOrchestrationSlot({
       providerLabels={providerLabels}
       onSelectPreset={props.onSelectOrchestrationPreset}
       onManagePresets={props.onManageOrchestrationPresets}
-      onClose={props.onDropdownClose}
       disabled={props.disabled}
       isSwitching={props.isSwitchingOrchestrationPreset}
-      surface="toolbar"
+      surface="menu"
     />
   );
 }
@@ -1114,6 +1113,13 @@ function DesktopAgentControlsContent(props: DesktopAgentControlsContentProps) {
         ))}
       </>
     ) : null;
+  const orchestration = useMemo(
+    () =>
+      props.orchestrationPresets !== undefined && props.onSelectOrchestrationPreset ? (
+        <DesktopOrchestrationSlot props={props} />
+      ) : null,
+    [props],
+  );
   return (
     <ComposerControlLayout
       renderControls={props.renderControls}
@@ -1158,10 +1164,13 @@ function DesktopAgentControlsContent(props: DesktopAgentControlsContentProps) {
             style={styles.promptMenu}
             testID="agent-role-menu"
           >
-            <DesktopModelMenuContent controls={props} advanced={advanced} />
+            <DesktopModelMenuContent
+              controls={props}
+              orchestration={orchestration}
+              advanced={advanced}
+            />
           </DropdownMenuContent>
         </DropdownMenu>
-        <DesktopOrchestrationSlot props={props} />
       </View>
     </ComposerControlLayout>
   );

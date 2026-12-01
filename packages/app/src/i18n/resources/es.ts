@@ -29,6 +29,9 @@ export const es: TranslationResources = {
       retry: "Rever",
       search: "Buscar",
       select: "Seleccionar",
+      edit: "Editar",
+      remove: "Eliminar",
+      save: "Guardar",
     },
     placeholders: {
       search: "Buscar...",
@@ -150,6 +153,7 @@ export const es: TranslationResources = {
       alreadyLoading: "Ya cargando",
       uploadFailed: "Failed to upload file",
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
+      daemonClientDisconnected: "El cliente del daemon está desconectado",
     },
     clientCommands: {
       archiveAgent: "Archivar el agente actual",
@@ -469,6 +473,7 @@ export const es: TranslationResources = {
       previewOpened: "Página abierta",
       openFile: "Abrir archivo",
       openInFileManager: "Abrir en el administrador de archivos",
+      openIn: "Abrir en {{target}}",
       openInFileManagerFailed: "No se pudo abrir en el administrador de archivos",
       copyPath: "Copiar ruta",
       download: "Descargar",
@@ -625,6 +630,7 @@ export const es: TranslationResources = {
         reopenClosedSessions: "Reabrir sesiones cerradas",
         pinTarget: "Fijar",
         unpinTarget: "Desfijar",
+        moreActions: "Más acciones",
       },
       explorer: {
         open: "Explorador abierto",
@@ -775,6 +781,8 @@ export const es: TranslationResources = {
         repository: "Repositorios",
         changes: "Cambios",
         stagedChanges: "Cambios preparados",
+        expandSection: "Expandir {{section}}",
+        collapseSection: "Contraer {{section}}",
         commitPlaceholder: 'Mensaje para confirmar en "{{branch}}"',
         commit: "Confirmar",
         committing: "Confirmando...",
@@ -1164,6 +1172,14 @@ export const es: TranslationResources = {
         openFolderFailed: "Couldn't open folder",
         remove: "Eliminar proyecto",
         removing: "Eliminando...",
+      },
+      drop: {
+        ariaLabel: "Suelta carpetas aquí para añadir proyectos",
+        overlay: "Suelta una carpeta para añadir el proyecto",
+        added: "Se añadieron {{count}} proyecto(s)",
+        failed: "No se pudo añadir el proyecto",
+        noFolder: "Suelta una carpeta para añadirla como proyecto",
+        noLocalHost: "No hay ningún host local disponible para abrir carpetas soltadas",
       },
       confirmations: {
         removeTitle: "¿Quitar proyecto?",

@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { ProviderUsageCard } from "./card";
@@ -19,10 +20,23 @@ function matchProvider(
 export function ProviderUsageTooltipSection({
   view,
   activeProviderId,
+  onRefreshProvider,
+  refreshingProviderIds,
 }: {
   view: ProviderUsageView;
   activeProviderId: string | null | undefined;
+  onRefreshProvider?: (providerId: string) => void;
+  refreshingProviderIds?: ReadonlySet<string>;
 }) {
+  const usage =
+    view.kind === "ready" ? matchProvider(view.payload.providers, activeProviderId) : null;
+  const matchedProviderId = usage?.providerId;
+  const handleManualRefresh = useCallback(() => {
+    if (matchedProviderId) {
+      onRefreshProvider?.(matchedProviderId);
+    }
+  }, [matchedProviderId, onRefreshProvider]);
+
   if (view.kind === "loading") {
     return (
       <>
@@ -41,13 +55,17 @@ export function ProviderUsageTooltipSection({
     );
   }
 
-  const usage = matchProvider(view.payload.providers, activeProviderId);
   if (!usage) return null;
 
   return (
     <>
       <View style={styles.divider} />
-      <ProviderUsageCard usage={usage} compact />
+      <ProviderUsageCard
+        usage={usage}
+        compact
+        onManualRefresh={onRefreshProvider ? handleManualRefresh : undefined}
+        isManualRefreshing={refreshingProviderIds?.has(usage.providerId) === true}
+      />
     </>
   );
 }

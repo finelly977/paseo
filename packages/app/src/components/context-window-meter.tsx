@@ -112,24 +112,35 @@ export function ContextWindowMeter({
   const { theme } = useUnistyles();
   const { t } = useTranslation();
   const [isTooltipOpen, setIsTooltipOpen] = useState(false);
-  const { view: providerUsageView, refresh: refreshProviderUsage } = useProviderUsage(
-    serverId ?? null,
-    {
-      enabled: providerUsageEnabled && isTooltipOpen,
-    },
-  );
+  const {
+    view: providerUsageView,
+    refresh: refreshProviderUsage,
+    refreshProvider: refreshSingleProviderUsage,
+    refreshingProviderIds,
+  } = useProviderUsage(serverId ?? null, {
+    enabled: providerUsageEnabled && isTooltipOpen,
+  });
+  const isManualOnlyProvider = provider?.toLowerCase() === "agy";
   const percentage =
     maxTokens !== null && usedTokens !== null ? getUsagePercentage(maxTokens, usedTokens) : null;
   const handleTooltipOpenChange = useCallback(
     (nextOpen: boolean) => {
       setIsTooltipOpen(nextOpen);
-      if (nextOpen && providerUsageEnabled) {
+      if (nextOpen && providerUsageEnabled && !isManualOnlyProvider) {
         void refreshProviderUsage().catch((error) => {
           console.error("[上下文窗口] 刷新提供商用量失败", error);
         });
       }
     },
-    [providerUsageEnabled, refreshProviderUsage],
+    [isManualOnlyProvider, providerUsageEnabled, refreshProviderUsage],
+  );
+  const handleRefreshProvider = useCallback(
+    (providerId: string) => {
+      void refreshSingleProviderUsage(providerId).catch((error) => {
+        console.error("[上下文窗口] 手动刷新提供商用量失败", providerId, error);
+      });
+    },
+    [refreshSingleProviderUsage],
   );
 
   const geometry = getMeterGeometry(showPercentage, glyphSize);
@@ -179,6 +190,7 @@ export function ContextWindowMeter({
       delayDuration={0}
       enabledOnDesktop
       enabledOnMobile
+      interactive
     >
       <TooltipTrigger asChild triggerRefProp="ref">
         <Pressable
@@ -241,7 +253,12 @@ export function ContextWindowMeter({
             </Text>
           ) : null}
           {providerUsageEnabled ? (
-            <ProviderUsageTooltipSection view={providerUsageView} activeProviderId={provider} />
+            <ProviderUsageTooltipSection
+              view={providerUsageView}
+              activeProviderId={provider}
+              onRefreshProvider={handleRefreshProvider}
+              refreshingProviderIds={refreshingProviderIds}
+            />
           ) : null}
         </View>
       </TooltipContent>

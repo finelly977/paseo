@@ -1863,6 +1863,8 @@ export const ProviderDiagnosticRequestMessageSchema = z.object({
 export const ProviderUsageListRequestMessageSchema = z.object({
   type: z.literal("provider.usage.list.request"),
   requestId: z.string(),
+  forceRefresh: z.boolean().optional(),
+  providers: z.array(z.string().trim().min(1)).optional(),
 });
 
 export const ResumeAgentRequestMessageSchema = z.object({
@@ -6156,6 +6158,7 @@ export const ProviderUsageSchema = z.object({
   providerId: z.string(),
   displayName: z.string(),
   status: ProviderUsageStatusSchema,
+  manualOnly: z.boolean().optional(),
   planLabel: z.string().nullable(),
   sourceLabel: z.string().nullable().optional(),
   fetchedAt: z.string().nullable().optional(),

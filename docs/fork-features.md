@@ -756,13 +756,16 @@
 - 完整支持 Antigravity CLI 交互提问（`ask_question`）：ACP 初始化声明 `clientCapabilities.elicitation: { form: {} }`，实现 `elicitation/create`、`session/elicitation` 表单解析与旧版 `interaction_*` 权限请求映射，将单选、多选、布尔、自由文本及配对自定义输入（`__other`/`_other`/`_custom`）渲染为交互式 `QuestionFormCard` 并按原始类型回传；前端与服务端协同通过 `structuredAnswers` 避免含逗号选项被错误拆分，支持多选同时携带自定义“其他”文本以及可选题留空；`Allow All` 模式明确跳过提问表单，不会代答，等待作答期间也不会误判回合结束，中断或关闭会话会取消待答表单。
 - 支持 Antigravity CLI 用户消息对话撤回（`supportsRewindConversation: true`，仅撤回对话、不改动文件）：因 `agy acp` 未暴露原生 `session/rewind` 或 `session/fork` 接口，撤回时服务端截断目标用户消息及之后的时间线、关闭旧 ACP 会话并基于同一工作目录、MCP、模型、思考强度、权限模式（含 `allow-all`）和系统提示词新建原生会话，在存在保留历史时通过 `_meta.antigravity.systemPrompt.append` 注入精简前序上下文摘要并持久化保留时间线前缀；冷恢复或守护进程重启后会无缝拼接保留前缀与新会话回放，支持连续向前撤回；新建会话失败时保留原会话句柄，不向状态未确认的新会话投递消息。
 - 当 Antigravity CLI 因网络波动触发重试或重试耗尽时，Paseo 不再把伴随 `⚠` 网络/流中断告警或未完成工具调用的 `stopReason: "end_turn"` 误判为任务完成：明确终态网络错误直接转为 `turn_failed`；重试中告警或仍有运行中工具/待审批权限时暂缓收口等待续流，恢复后续推流则无缝保持运行态直至真正完成，超时无续流则按 `turn_failed` 结束；若静默重试提前结束 `session/prompt` 后后台继续推送活跃事件，自动开启自治运行回合恢复运行态直至工具与流式输出落定。
+- 支持按需手动查询 Antigravity 账号额度（`agy /usage`）：协议与客户端 SDK 为 `provider.usage.list.request` 扩展可选 `forceRefresh` / `providers` 参数，并为 `ProviderUsage` 增加 `manualOnly` 标记；服务端 `ProviderUsageService` 对 `manualOnly` 提供方实行严格隔离，`AgyQuotaProvider` 执行 `agy -p "/usage" --output-format json --print-timeout 15s` 解析各模型分组 5h/周额度窗口（优先结构化 JSON，兼容 TSV 回退，并将无效/Unix 零点重置时间规范为无重置时间）。页面加载、全局刷新及气泡悬停均不会自动执行 `agy /usage`，仅在用户于主机用量设置页或 `agy` 会话上下文窗口可交互气泡中手动点击「查询额度 / 刷新」时触发单提供方查询，并发请求去重并在守护进程内存中持续保留上次手动查询结果。
 
 主要涉及：
 
+- `packages/protocol/src/messages.ts`
 - `packages/protocol/src/provider-manifest.ts`
 - `packages/protocol/src/provider-config.ts`
 - `packages/protocol/src/provider-icon-names.ts`
 - `packages/protocol/src/tool-call-display.ts`
+- `packages/client/src/daemon-client.ts`
 - `packages/server/src/server/persisted-config.ts`
 - `packages/server/src/server/agent/provider-launch-config.ts`
 - `packages/server/src/server/agent/provider-registry.ts`
@@ -770,6 +773,12 @@
 - `packages/server/src/server/agent/providers/acp-elicitation.ts`
 - `packages/server/src/server/agent/providers/agy-acp-agent.ts`
 - `packages/server/src/server/agent/providers/kimi-acp-agent.ts`
+- `packages/server/src/services/quota-fetcher/manifest.ts`
+- `packages/server/src/services/quota-fetcher/service.ts`
+- `packages/server/src/services/quota-fetcher/providers/agy.ts`
+- `packages/app/src/provider-usage/use-provider-usage.ts`
+- `packages/app/src/provider-usage/card.tsx`
+- `packages/app/src/components/context-window-meter.tsx`
 - `packages/app/src/components/question-form-card.tsx`
 - `packages/app/src/components/question-form-card-core.ts`
 - `packages/app/src/components/icons/agy-icon.tsx`
@@ -810,8 +819,8 @@
 ### 33. 可保存、可热切换的多智能体编排配置
 
 - Host 设置侧栏新增独立的“多智能体编排”页面（`/settings/hosts/:serverId/orchestration`），用于创建、编辑、复制、拖拽排序和删除可复用的多智能体编排组合（持久化于守护进程配置 `orchestrationPresets`，能力位 `server_info.features.orchestrationPresets`），并提供“Agy 主控 + Codex 实施”“Claude 架构 + Codex 隔离开发”快捷模板。每套编排包含全局协作规范、1 个主 Agent（协调总控）配置与至少 1 个辅 Agent 角色配置（角色名称、唯一角色 ID、提供方、可选模型/权限模式/思考强度/Codex 服务商注入、默认工作区隔离策略 `shared` 或 `worktree`，以及各自定位提示词）。
-- 新建会话草稿与新建工作区输入栏均提供编排切换器：选择任意编排时自动将主 Agent 的提供方、模型、权限模式、思考强度、Codex 服务商注入与功能项回填到草稿；若用户随后手动切换为与编排主 Agent 不一致的提供方，自动取消该编排选中并提示。会话启动时主 Agent 自动注入全局协作规范、主定位提示词与辅 Agent 阵容清单。
-- 已打开的根智能体会话支持通过输入栏编排切换器随时热切换编排或退出到“不使用编排”（RPC `agent.orchestration_preset.apply.request` / `.response`）：已有会话严格校验主 Agent 提供方匹配，不匹配的编排在菜单中置灰禁用并提示“需新建 `<Provider>` 会话”，服务端同样拒绝不匹配切换；切换或退出成功后立即向主 Agent 发送一条可见的系统同步消息以确认新角色与新阵容。
+- 新建会话草稿与新建工作区在模型菜单底栏（移动端在模型面板内）提供低打扰的编排切换入口，不占用对话输入栏水平空间：选择任意编排时自动将主 Agent 的提供方、模型、权限模式、思考强度、Codex 服务商注入与功能项回填到草稿；若用户随后手动切换为与编排主 Agent 不一致的提供方，自动取消该编排选中并提示。会话启动时主 Agent 自动注入全局协作规范、主定位提示词与辅 Agent 阵容清单。
+- 已打开的根智能体会话同样通过模型菜单底栏（移动端在模型面板内）随时热切换编排或退出到“不使用编排”（RPC `agent.orchestration_preset.apply.request` / `.response`）：已有会话严格校验主 Agent 提供方匹配，不匹配的编排在菜单中置灰禁用并提示“需新建 `<Provider>` 会话”，服务端同样拒绝不匹配切换；切换或退出成功后立即向主 Agent 发送一条可见的系统同步消息以确认新角色与新阵容。
 - 辅 Agent 派发与提示词自动注入：Paseo MCP 新增只读工具 `get_active_orchestration` 并在 `create_agent` 中支持 `orchestrationRole`（按角色 ID、角色名称或主会话未传角色时的唯一提供方自动匹配），自动套用角色配置并注入全局规范与角色定位提示词（支持原生 `systemPrompt` 及无原生系统提示词提供方的 `initialPrompt` 回退）；当角色默认策略为 `worktree` 且调用方未显式传入 `workspaceId` 时自动创建受管 Git worktree 工作区（显式 `workspaceId` 优先）。派发出的辅 Agent 自动携带 `paseo.orchestrationPresetId` / `paseo.orchestrationRoleId` / `paseo.orchestrationRoleName` 标签，在父会话子智能体轨道中直接展示角色徽章。
 
 主要涉及：

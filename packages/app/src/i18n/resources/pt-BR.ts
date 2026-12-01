@@ -29,6 +29,9 @@ export const ptBR: TranslationResources = {
       retry: "Tentar novamente",
       search: "Buscar",
       select: "Selecionar",
+      edit: "Editar",
+      remove: "Remover",
+      save: "Salvar",
     },
     placeholders: {
       search: "Buscar...",
@@ -150,6 +153,7 @@ export const ptBR: TranslationResources = {
       alreadyLoading: "Já está carregando",
       uploadFailed: "Falha ao enviar arquivo",
       fileTooLarge: "{{fileName}} é grande demais (máximo {{size}})",
+      daemonClientDisconnected: "O cliente do daemon está desconectado",
     },
     clientCommands: {
       archiveAgent: "Arquivar o agente atual",
@@ -469,6 +473,7 @@ export const ptBR: TranslationResources = {
       previewOpened: "Página aberta",
       openFile: "Abrir arquivo",
       openInFileManager: "Abrir no gerenciador de arquivos",
+      openIn: "Abrir em {{target}}",
       openInFileManagerFailed: "Não foi possível abrir no gerenciador de arquivos",
       copyPath: "Copiar caminho",
       download: "Baixar",
@@ -624,6 +629,7 @@ export const ptBR: TranslationResources = {
         reopenClosedSessions: "Reabrir sessões fechadas",
         pinTarget: "Fixar",
         unpinTarget: "Desafixar",
+        moreActions: "Mais ações",
       },
       explorer: {
         open: "Abrir explorador",
@@ -771,6 +777,8 @@ export const ptBR: TranslationResources = {
         repository: "Repositórios",
         changes: "Alterações",
         stagedChanges: "Alterações preparadas",
+        expandSection: "Expandir {{section}}",
+        collapseSection: "Recolher {{section}}",
         commitPlaceholder: 'Mensagem para commit em "{{branch}}"',
         commit: "Fazer commit",
         committing: "Fazendo commit...",
@@ -1154,6 +1162,14 @@ export const ptBR: TranslationResources = {
         openFolderFailed: "Couldn't open folder",
         remove: "Remover projeto",
         removing: "Removendo...",
+      },
+      drop: {
+        ariaLabel: "Solte pastas aqui para adicionar projetos",
+        overlay: "Solte uma pasta para adicionar o projeto",
+        added: "{{count}} projeto(s) adicionado(s)",
+        failed: "Falha ao adicionar projeto",
+        noFolder: "Solte uma pasta para adicioná-la como projeto",
+        noLocalHost: "Nenhum host local disponível para abrir pastas soltas",
       },
       confirmations: {
         removeTitle: "Remover projeto?",

@@ -29,6 +29,9 @@ export const zhCN: TranslationResources = {
       retry: "重试",
       search: "搜索",
       select: "选择",
+      edit: "编辑",
+      remove: "移除",
+      save: "保存",
     },
     placeholders: {
       search: "搜索...",
@@ -150,6 +153,7 @@ export const zhCN: TranslationResources = {
       alreadyLoading: "正在加载",
       uploadFailed: "Failed to upload file",
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
+      daemonClientDisconnected: "Daemon client 已断开连接",
     },
     clientCommands: {
       archiveAgent: "归档当前 Agent",
@@ -464,6 +468,7 @@ export const zhCN: TranslationResources = {
       previewOpened: "网页已打开",
       openFile: "打开文件",
       openInFileManager: "在文件管理器中打开",
+      openIn: "在 {{target}} 中打开",
       openInFileManagerFailed: "无法在文件管理器中打开",
       copyPath: "复制路径",
       download: "下载",
@@ -619,6 +624,7 @@ export const zhCN: TranslationResources = {
         reopenClosedSessions: "重新打开已关闭会话",
         pinTarget: "固定",
         unpinTarget: "取消固定",
+        moreActions: "更多操作",
       },
       explorer: {
         open: "打开 explorer",
@@ -763,6 +769,8 @@ export const zhCN: TranslationResources = {
         repository: "存储库",
         changes: "更改",
         stagedChanges: "暂存的更改",
+        expandSection: "展开 {{section}}",
+        collapseSection: "收起 {{section}}",
         commitPlaceholder: "消息（在“{{branch}}”上提交）",
         commit: "提交",
         committing: "正在提交...",
@@ -1119,6 +1127,14 @@ export const zhCN: TranslationResources = {
         openFolderFailed: "无法打开文件夹",
         remove: "移除 project",
         removing: "正在移除...",
+      },
+      drop: {
+        ariaLabel: "拖放文件夹到此处以添加项目",
+        overlay: "松开以添加项目文件夹",
+        added: "已添加 {{count}} 个项目",
+        failed: "添加项目失败",
+        noFolder: "请拖入文件夹以添加为项目",
+        noLocalHost: "没有可用的本地主机来打开拖入的文件夹",
       },
       confirmations: {
         removeTitle: "移除 project？",

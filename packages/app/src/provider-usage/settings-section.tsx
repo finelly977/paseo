@@ -13,9 +13,13 @@ import type { ProviderUsageView } from "./types";
 export function ProviderUsageSettingsSection({
   view,
   onRefresh,
+  onRefreshProvider,
+  refreshingProviderIds,
 }: {
   view: ProviderUsageView;
   onRefresh: () => void;
+  onRefreshProvider?: (providerId: string) => void;
+  refreshingProviderIds?: ReadonlySet<string>;
 }) {
   const busy = view.kind === "loading" || (view.kind === "ready" && view.isRefreshing);
 
@@ -41,7 +45,12 @@ export function ProviderUsageSettingsSection({
       testID="provider-usage-card"
       trailing={refreshButton}
     >
-      <ProviderUsageBody view={view} onRefresh={onRefresh} />
+      <ProviderUsageBody
+        view={view}
+        onRefresh={onRefresh}
+        onRefreshProvider={onRefreshProvider}
+        refreshingProviderIds={refreshingProviderIds}
+      />
     </SettingsSection>
   );
 }
@@ -49,9 +58,13 @@ export function ProviderUsageSettingsSection({
 function ProviderUsageBody({
   view,
   onRefresh,
+  onRefreshProvider,
+  refreshingProviderIds,
 }: {
   view: ProviderUsageView;
   onRefresh: () => void;
+  onRefreshProvider?: (providerId: string) => void;
+  refreshingProviderIds?: ReadonlySet<string>;
 }) {
   if (view.kind === "loading") {
     return (
@@ -79,7 +92,13 @@ function ProviderUsageBody({
     );
   }
 
-  return <ProviderUsageList providers={view.payload.providers} />;
+  return (
+    <ProviderUsageList
+      providers={view.payload.providers}
+      onRefreshProvider={onRefreshProvider}
+      refreshingProviderIds={refreshingProviderIds}
+    />
+  );
 }
 
 const styles = StyleSheet.create((theme) => ({

@@ -24,8 +24,17 @@ export class ProviderUsageService {
   private readonly fetchers: ProviderUsageFetcher[];
   private readonly cacheTtlMs: number;
   private readonly now: () => number;
-  private cached: { fetchedAtMs: number; result: ProviderUsageListResult } | null = null;
-  private inFlight: Promise<ProviderUsageListResult> | null = null;
+  private readonly cached = new Map<
+    string,
+    {
+      usage: ProviderUsage;
+      refresh: "manual" | "automatic";
+      fetchedAtMs: number;
+    }
+  >();
+  private readonly inFlight = new Map<string, Promise<void>>();
+  private readonly listInFlight = new Map<string, Promise<void>>();
+  private snapshot: ProviderUsageListResult | null = null;
 
   constructor(options: ProviderUsageServiceOptions) {
     this.logger = options.logger.child({ module: "provider-usage-service" });
@@ -39,51 +48,94 @@ export class ProviderUsageService {
     this.now = options.now ?? Date.now;
   }
 
-  async listUsage(options?: { forceRefresh?: boolean }): Promise<ProviderUsageListResult> {
+  async listUsage(options?: {
+    forceRefresh?: boolean;
+    providers?: string[];
+  }): Promise<ProviderUsageListResult> {
+    const targets = new Set(options?.providers?.map((id) => id.trim().toLowerCase()));
     const nowMs = this.now();
-    if (
-      !options?.forceRefresh &&
-      this.cached &&
-      nowMs - this.cached.fetchedAtMs < this.cacheTtlMs
-    ) {
-      return this.cached.result;
+    if (targets.size > 0) {
+      const selected = this.fetchers.filter(({ providerId }) =>
+        targets.has(providerId.toLowerCase()),
+      );
+      await Promise.all(selected.map((fetcher) => this.fetchUsage(fetcher, nowMs)));
+    } else {
+      const stale = this.fetchers.filter(({ providerId, manualOnly }) => {
+        const cached = this.cached.get(providerId);
+        if (manualOnly) return cached?.refresh !== "manual";
+        return !cached || options?.forceRefresh || nowMs - cached.fetchedAtMs >= this.cacheTtlMs;
+      });
+      await this.refreshList(stale, nowMs);
     }
 
-    if (this.inFlight) {
-      return this.inFlight;
-    }
+    return (this.snapshot ??= {
+      fetchedAt: new Date(nowMs).toISOString(),
+      providers: this.fetchers.flatMap(
+        ({ providerId }) => this.cached.get(providerId)?.usage ?? [],
+      ),
+    });
+  }
 
-    const request = this.fetchFreshUsage(nowMs);
-    this.inFlight = request;
+  private async refreshList(stale: ProviderUsageFetcher[], nowMs: number): Promise<void> {
+    // 同批列表读取共享已启动的项；强制刷新仍可补上上一批因 TTL 未查询的提供方。
+    const started: string[] = [];
     try {
-      return await request;
+      await Promise.all(
+        stale.map((fetcher) => {
+          const id = fetcher.providerId;
+          const pending = this.listInFlight.get(id);
+          if (pending) return pending;
+          const request = fetcher.manualOnly
+            ? this.updateUsage(fetcher, true, nowMs)
+            : this.fetchUsage(fetcher, nowMs);
+          started.push(id);
+          this.listInFlight.set(id, request);
+          return request;
+        }),
+      );
     } finally {
-      if (this.inFlight === request) {
-        this.inFlight = null;
-      }
+      for (const id of started) this.listInFlight.delete(id);
     }
   }
 
-  private async fetchFreshUsage(nowMs: number): Promise<ProviderUsageListResult> {
-    const settled = await Promise.allSettled(this.fetchers.map((fetcher) => fetcher.fetchUsage()));
-    const providers = settled.map((result, index) => {
-      const fetcher = this.fetchers[index];
-      if (result.status === "fulfilled") {
-        return result.value;
-      }
+  private fetchUsage(fetcher: ProviderUsageFetcher, nowMs: number): Promise<void> {
+    const id = fetcher.providerId;
+    const pending = this.inFlight.get(id);
+    if (pending) return pending;
+    const request = this.updateUsage(fetcher, false, nowMs).finally(() => this.inFlight.delete(id));
+    this.inFlight.set(id, request);
+    return request;
+  }
+
+  private async updateUsage(
+    fetcher: ProviderUsageFetcher,
+    idle: boolean,
+    nowMs: number,
+  ): Promise<void> {
+    let usage: ProviderUsage;
+    try {
+      usage = idle
+        ? ((await fetcher.getIdleUsage?.()) ?? unavailableUsage(fetcher))
+        : await fetcher.fetchUsage();
+    } catch (error) {
       this.logger.debug(
-        { err: result.reason, providerId: fetcher.providerId },
+        { err: error, providerId: fetcher.providerId },
         "Provider usage fetch failed",
       );
-      return unavailableUsage({
+      usage = unavailableUsage({
         providerId: fetcher.providerId,
         displayName: fetcher.displayName,
-        error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+        error: error instanceof Error ? error.message : String(error),
       });
+      if (fetcher.manualOnly) usage.manualOnly = true;
+    }
+    // 较晚完成的安装探测不能覆盖用户刚刚取得的额度。
+    if (idle && this.cached.get(fetcher.providerId)?.refresh === "manual") return;
+    this.cached.set(fetcher.providerId, {
+      usage,
+      refresh: fetcher.manualOnly && !idle ? "manual" : "automatic",
+      fetchedAtMs: nowMs,
     });
-
-    const result = { fetchedAt: new Date(nowMs).toISOString(), providers };
-    this.cached = { fetchedAtMs: nowMs, result };
-    return result;
+    this.snapshot = null;
   }
 }

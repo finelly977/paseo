@@ -1,10 +1,16 @@
-import { useMemo } from "react";
-import { Text, View } from "react-native";
+import { useCallback, useMemo } from "react";
+import { useTranslation } from "react-i18next";
+import { Pressable, Text, View, type PressableStateCallbackType } from "react-native";
+import { RefreshCw } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { getProviderIcon } from "@/components/provider-icons";
+import { Button } from "@/components/ui/button";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { COMPACT_LABEL_DATASET } from "@/styles/compact-label";
 import type { Theme } from "@/styles/theme";
 import { ProviderUsageBalanceBar } from "./balance-bar";
+import { getManualUsageCopy } from "./copy";
 import { formatAgo } from "./format";
 import type { ProviderUsage } from "./types";
 import { ProviderUsageWindowBar } from "./window-bar";
@@ -21,15 +27,28 @@ function ProviderUsageIcon({ iconKey, size, color = "" }: ProviderUsageIconProps
 }
 
 const ThemedProviderUsageIcon = withUnistyles(ProviderUsageIcon);
+const ThemedRefreshCw = withUnistyles(RefreshCw);
+const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 
 const mutedIconColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
+function isManualIdleUsage(usage: ProviderUsage): boolean {
+  return (
+    usage.manualOnly === true &&
+    usage.status === "unavailable" &&
+    usage.windows.length === 0 &&
+    !usage.error
+  );
+}
+
 function statusText(usage: ProviderUsage): string | null {
   if (usage.status === "available") return null;
+  if (isManualIdleUsage(usage)) return null;
   return usage.status === "error" ? "Error" : "Unavailable";
 }
 
 function footerText(usage: ProviderUsage): string | null {
+  if (isManualIdleUsage(usage)) return null;
   const updated = formatAgo(usage.fetchedAt);
   const parts = [usage.sourceLabel, updated ? `Updated ${updated}` : null].filter(
     (part): part is string => typeof part === "string" && part.length > 0,
@@ -37,13 +56,121 @@ function footerText(usage: ProviderUsage): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
+function resolveManualActionLabel(input: {
+  isRefreshing: boolean;
+  isManualIdle: boolean;
+  isError: boolean;
+  copy: ReturnType<typeof getManualUsageCopy>;
+}): string {
+  if (input.isRefreshing) return input.copy.querying;
+  if (input.isManualIdle) return input.copy.query;
+  if (input.isError) return input.copy.retry;
+  return input.copy.refresh;
+}
+
+function CompactManualActionButton({
+  providerId,
+  label,
+  loading,
+  onPress,
+}: {
+  providerId: string;
+  label: string;
+  loading: boolean;
+  onPress: () => void;
+}) {
+  const buttonStyle = useCallback(
+    ({ pressed, hovered = false }: PressableStateCallbackType & { hovered?: boolean }) => [
+      styles.compactAction,
+      (hovered || pressed) && !loading && styles.compactActionInteractive,
+      loading && styles.compactActionDisabled,
+    ],
+    [loading],
+  );
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={loading}
+      onPress={onPress}
+      style={buttonStyle}
+      testID={`provider-usage-manual-refresh-${providerId}`}
+    >
+      {loading ? (
+        <ThemedLoadingSpinner size={12} uniProps={mutedIconColor} />
+      ) : (
+        <ThemedRefreshCw size={11} uniProps={mutedIconColor} />
+      )}
+      <Text dataSet={COMPACT_LABEL_DATASET} style={styles.compactActionText} numberOfLines={1}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function ManualRefreshAction({
+  providerId,
+  label,
+  compact,
+  manualIdle,
+  loading,
+  onPress,
+}: {
+  providerId: string;
+  label: string;
+  compact: boolean;
+  manualIdle: boolean;
+  loading: boolean;
+  onPress: () => void;
+}) {
+  if (compact) {
+    return (
+      <CompactManualActionButton
+        providerId={providerId}
+        label={label}
+        loading={loading}
+        onPress={onPress}
+      />
+    );
+  }
+  return (
+    <Button
+      variant={manualIdle ? "secondary" : "ghost"}
+      size="sm"
+      leftIcon={RefreshCw}
+      loading={loading}
+      disabled={loading}
+      onPress={onPress}
+      accessibilityLabel={label}
+      testID={`provider-usage-manual-refresh-${providerId}`}
+    >
+      {label}
+    </Button>
+  );
+}
+
 export function ProviderUsageCard({
   usage,
   compact = false,
+  onManualRefresh,
+  isManualRefreshing = false,
 }: {
   usage: ProviderUsage;
   compact?: boolean;
+  onManualRefresh?: () => void;
+  isManualRefreshing?: boolean;
 }) {
+  const { i18n } = useTranslation();
+  const manualCopy = getManualUsageCopy(i18n.language);
+  const manualIdle = isManualIdleUsage(usage);
+  const showManualAction = usage.manualOnly === true && Boolean(onManualRefresh);
+  const manualActionLabel = resolveManualActionLabel({
+    isRefreshing: isManualRefreshing,
+    isManualIdle: manualIdle,
+    isError: usage.status === "error",
+    copy: manualCopy,
+  });
   const status = statusText(usage);
   const footer = footerText(usage);
   const balances = usage.balances ?? [];
@@ -77,7 +204,26 @@ export function ProviderUsageCard({
             <Text style={styles.statusLabel}>{status}</Text>
           </View>
         ) : null}
+        {showManualAction && onManualRefresh ? (
+          <ManualRefreshAction
+            providerId={usage.providerId}
+            label={manualActionLabel}
+            compact={compact}
+            manualIdle={manualIdle}
+            loading={isManualRefreshing}
+            onPress={onManualRefresh}
+          />
+        ) : null}
       </View>
+
+      {manualIdle ? (
+        <Text
+          dataSet={compact ? COMPACT_LABEL_DATASET : undefined}
+          style={compact ? styles.manualHintCompact : styles.manualHint}
+        >
+          {compact ? manualCopy.compactHint : manualCopy.hint}
+        </Text>
+      ) : null}
 
       {usage.error ? (
         <Text style={styles.error} numberOfLines={3}>
@@ -165,6 +311,39 @@ const styles = StyleSheet.create((theme) => ({
   statusLabel: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.xs,
+  },
+  compactAction: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: 3,
+    borderRadius: theme.borderRadius.md,
+    backgroundColor: theme.colors.surface2,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  compactActionInteractive: {
+    backgroundColor: theme.colors.surface3,
+  },
+  compactActionDisabled: {
+    opacity: 0.65,
+  },
+  compactActionText: {
+    color: theme.colors.foreground,
+    fontSize: 11.5,
+    lineHeight: 15,
+    fontWeight: theme.fontWeight.medium,
+  },
+  manualHint: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.xs,
+    lineHeight: Math.round(theme.fontSize.xs * 1.45),
+  },
+  manualHintCompact: {
+    color: theme.colors.foregroundMuted,
+    fontSize: 12,
+    lineHeight: 16,
   },
   bars: {
     gap: theme.spacing[3],
