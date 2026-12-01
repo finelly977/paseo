@@ -3321,6 +3321,49 @@ test("sends explicit shutdown_server_request via shutdownServer", async () => {
   });
 });
 
+test("编排切换按 requestId 匹配响应，并向调用方返回主机报错", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+  const connected = client.connect();
+  mock.triggerOpen({ features: { orchestrationPresets: true } });
+  await connected;
+  const first = client.applyAgentOrchestrationPreset("a", "p");
+  const off = client.applyAgentOrchestrationPreset("a", null);
+  const [req1, req2] = mock.sent.map(parseSentFrame);
+  expect(req1).toMatchObject({
+    type: "agent.orchestration_preset.apply.request",
+    agentId: "a",
+    presetId: "p",
+  });
+  expect(req2).toMatchObject({ presetId: null });
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "agent.orchestration_preset.apply.response",
+      payload: { requestId: req2.requestId, agentId: "a", presetId: null, synced: true },
+    }),
+  );
+  await expect(off).resolves.toEqual({ agentId: "a", presetId: null, synced: true });
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "rpc_error",
+      payload: {
+        requestId: req1.requestId,
+        requestType: req1.type,
+        error: "请新建会话使用",
+        code: "orchestration_preset_failed",
+      },
+    }),
+  );
+  await expect(first).rejects.toThrow("请新建会话使用");
+});
+
 test("restartServer remains restart-only and sends restart_server_request", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();

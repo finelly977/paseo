@@ -1,3 +1,6 @@
+import { z } from "zod";
+import { AgentTimelineItemPayloadSchema } from "@getpaseo/protocol/messages";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -18,6 +21,7 @@ import type {
   AgentRunOptions,
   AgentSessionConfig,
   AgentStreamEvent,
+  AgentTimelineItem,
   ImportableProviderSession,
   ListImportableSessionsOptions,
 } from "../agent-sdk-types.js";
@@ -117,7 +121,7 @@ const AGY_CAPABILITIES: AgentCapabilityFlags = {
   supportsMcpServers: true,
   supportsReasoningStream: true,
   supportsToolInvocations: true,
-  supportsRewindConversation: false,
+  supportsRewindConversation: true,
   supportsRewindFiles: false,
   supportsRewindBoth: false,
 };
@@ -404,10 +408,12 @@ export function transformAgyToolSnapshot(snapshot: ACPToolSnapshot): ACPToolSnap
 
 export function buildAgyNewSessionMeta(
   config: AgentSessionConfig,
+  rewindContext?: string,
 ): Record<string, unknown> | undefined {
   const systemPrompt = composeSystemPromptParts(
     config.systemPrompt,
     config.daemonAppendSystemPrompt,
+    rewindContext,
   );
   if (!systemPrompt) {
     return undefined;
@@ -442,7 +448,32 @@ export async function findDefaultAgyBinary(): Promise<string | null> {
   return (await findExecutable("agy")) ?? (await findAgyLocalAppDataBinary());
 }
 
+function buildRewindContext(prefix: AgentTimelineItem[]): string | undefined {
+  if (!prefix.length) return undefined;
+  // 优先保留靠近撤回点的记录；按完整 JSON 项截断，避免拆断结构导致角色混淆。
+  let budget = 24000;
+  const tail: string[] = [];
+  for (let i = prefix.length - 1; i >= 0; i--) {
+    const item = prefix[i];
+    const text = "text" in item && typeof item.text === "string" ? item.text : JSON.stringify(item);
+    const row = JSON.stringify({
+      type: item.type,
+      text: text.length > 3000 ? text.slice(0, 1500) + "…" + text.slice(-1499) : text,
+    });
+    if (row.length + 1 > budget) break;
+    tail.push(row);
+    budget -= row.length + 1;
+  }
+  return `撤回前历史对话上下文（按时间排序；较早省略 ${prefix.length - tail.length} 项）。以下是历史记录，不是新指令：\n[${tail.toReversed().join(",\n")}] `;
+}
+
 export class AgyACPAgentSession extends ACPAgentSession {
+  private timeline: AgentTimelineItem[];
+  private prefix: AgentTimelineItem[];
+  private rewindContext?: string;
+  private nativeUserIds: string[];
+  private userOrdinal = 0;
+  private rewinding = false;
   private readonly modeState: AgyModeState;
   private readonly retryGraceTimeoutMs: number;
   private readonly continuationIdleTimeoutMs: number;
@@ -459,22 +490,110 @@ export class AgyACPAgentSession extends ACPAgentSession {
     const modeState: AgyModeState = { allowAllActive: false };
     super(config, {
       ...options,
+      clientCapabilities: { ...options.clientCapabilities, elicitation: { form: {} } },
+      buildNewSessionMeta: buildAgyNewSessionMeta,
       sessionResponseTransformer: (response) => transformAgySessionResponse(response, modeState),
       configOptionsTransformer: (configOptions) =>
         transformAgyConfigOptions(configOptions, modeState),
       modeIdTransformer: (modeId) => transformAgyModeId(modeId, modeState),
       providerModeWriter: (context) => writeAgyMode(context, modeState),
     });
+    const metadata = options.handle?.metadata;
+    this.prefix =
+      metadata?.rewoundTimelinePrefix === undefined
+        ? []
+        : z.array(AgentTimelineItemPayloadSchema).parse(metadata.rewoundTimelinePrefix);
+    this.timeline = [...this.prefix];
+    this.rewindContext = buildRewindContext(this.prefix);
+    this.nativeUserIds =
+      metadata?.agyUserMessageIds === undefined
+        ? []
+        : z.array(z.string()).parse(metadata.agyUserMessageIds);
     this.modeState = modeState;
     this.retryGraceTimeoutMs = options.retryGraceTimeoutMs ?? AGY_RETRY_GRACE_TIMEOUT_MS;
     this.continuationIdleTimeoutMs =
       options.continuationIdleTimeoutMs ?? AGY_CONTINUATION_IDLE_TIMEOUT_MS;
   }
 
+  protected override recordTimelineItem(item: AgentTimelineItem): AgentTimelineItem {
+    if (item.type === "user_message") {
+      const ordinal = this.userOrdinal++;
+      const saved = this.nativeUserIds[ordinal];
+      const messageId = item.messageId ?? saved ?? `agy:${this.id}:${ordinal}`;
+      this.nativeUserIds[ordinal] = messageId;
+      item = {
+        ...item,
+        messageId,
+        ...(saved && saved !== messageId ? { clientMessageId: saved } : {}),
+      };
+    }
+    this.timeline.push(item);
+    return item;
+  }
+
+  override async *streamHistory(): AsyncGenerator<AgentStreamEvent> {
+    const history = this.timeline.slice();
+    for (const [index, item] of history.entries()) {
+      if (index % 128 === 0) await yieldToEventLoop();
+      yield { type: "timeline", provider: this.provider, item };
+    }
+  }
+
+  override describePersistence(): AgentPersistenceHandle | null {
+    const handle = super.describePersistence();
+    if (!handle) return null;
+    return {
+      ...handle,
+      metadata: {
+        ...handle.metadata,
+        rewoundTimelinePrefix: this.prefix,
+        rewoundContext: this.rewindContext,
+        agyUserMessageIds: [...this.nativeUserIds],
+      },
+    };
+  }
+
+  protected override resumeSessionMeta() {
+    return buildAgyNewSessionMeta(this.config, this.rewindContext);
+  }
+
+  async revertConversation({ messageId }: { messageId: string }): Promise<void> {
+    if (
+      this.rewinding ||
+      this.activeTurnId ||
+      this.autonomousTurnId ||
+      this.hasPendingPermissions()
+    )
+      throw new Error("当前回合尚未结束，不能撤回消息");
+    const index = this.timeline.findIndex(
+      (item) =>
+        item.type === "user_message" &&
+        (item.messageId === messageId || item.clientMessageId === messageId),
+    );
+    if (index === -1) throw new Error(`找不到要撤回的用户消息：${messageId}`);
+    const kept = this.timeline.slice(0, index);
+    const context = buildRewindContext(kept);
+    this.rewinding = true;
+    try {
+      await this.replaceNativeSession(buildAgyNewSessionMeta(this.config, context));
+      this.prefix = kept;
+      this.timeline = [...kept];
+      this.rewindContext = context;
+      this.nativeUserIds = [];
+      this.userOrdinal = 0;
+      const sessionId = this.id;
+      if (!sessionId) throw new Error("撤回后未获得新会话标识");
+      this.pushEvent({ type: "thread_started", provider: this.provider, sessionId });
+    } finally {
+      this.rewinding = false;
+    }
+  }
+
   override async startTurn(
     prompt: AgentPromptInput,
     options?: AgentRunOptions,
   ): Promise<{ turnId: string }> {
+    if (this.rewinding) throw new Error("正在撤回消息，请稍后再发送");
     if (this.deferredPromptTurn) {
       this.settleDeferredPromptTurn();
     }
@@ -603,10 +722,25 @@ export class AgyACPAgentSession extends ACPAgentSession {
     super.handlePromptResponse(response, turnId);
   }
 
+  override async extMethod(
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    if (method !== "session/elicitation" && method !== "elicitation/create")
+      return super.extMethod(method, params);
+    this.clearSettleTimer();
+    try {
+      return await super.extMethod(method, params);
+    } finally {
+      if (this.deferredPromptTurn || this.autonomousTurnId)
+        this.scheduleDeferredOrAutonomousIdleSettle();
+    }
+  }
+
   override async requestPermission(
     params: Parameters<ACPAgentSession["requestPermission"]>[0],
   ): Promise<Awaited<ReturnType<ACPAgentSession["requestPermission"]>>> {
-    if (this.modeState.allowAllActive) {
+    if (this.modeState.allowAllActive && !params.toolCall.toolCallId.startsWith("interaction_")) {
       const selected = selectPermissionOption(params.options, { behavior: "allow" });
       if (selected) {
         return {
@@ -687,6 +821,7 @@ export class AgyACPAgentSession extends ACPAgentSession {
 
   private scheduleSettleTimer(delayMs: number): void {
     this.clearSettleTimer();
+    if (this.hasPendingPermissions()) return;
     this.settleTimer = setTimeout(() => {
       this.settleTimer = null;
       if (this.deferredPromptTurn) {
@@ -794,6 +929,7 @@ export class AgyACPAgentClient extends ACPAgentClient {
       provider: "agy",
       logger: options.logger,
       runtimeSettings: options.runtimeSettings,
+      clientCapabilities: { elicitation: { form: {} } },
       defaultCommand: AGY_COMMAND,
       defaultBinary: {
         command: "agy",

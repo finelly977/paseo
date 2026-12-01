@@ -63,17 +63,22 @@ export function attachAgentStoragePersistence(
 }
 
 export function buildConfigOverrides(record: StoredAgentRecord): Partial<AgentSessionConfig> {
+  const config = record.config ?? {};
   return stripInternalPaseoMcpServer({
     provider: record.provider,
     cwd: record.cwd,
-    modeId: record.lastModeId ?? record.config?.modeId ?? undefined,
-    model: record.config?.model ?? undefined,
-    thinkingOptionId: record.config?.thinkingOptionId ?? undefined,
-    featureValues: record.config?.featureValues ?? undefined,
-    codexProviderInjectionId: record.config?.codexProviderInjectionId ?? undefined,
-    extra: record.config?.extra ?? undefined,
-    systemPrompt: record.config?.systemPrompt ?? undefined,
-    mcpServers: record.config?.mcpServers ?? undefined,
+    modeId: record.lastModeId ?? config.modeId ?? undefined,
+    model: config.model ?? undefined,
+    thinkingOptionId: config.thinkingOptionId ?? undefined,
+    featureValues: config.featureValues ?? undefined,
+    orchestrationPresetId: config.orchestrationPresetId ?? undefined,
+    orchestrationRoleId: config.orchestrationRoleId ?? undefined,
+    orchestrationRoleName: config.orchestrationRoleName ?? undefined,
+    orchestrationBaseSystemPrompt: config.orchestrationBaseSystemPrompt,
+    codexProviderInjectionId: config.codexProviderInjectionId ?? undefined,
+    extra: config.extra ?? undefined,
+    systemPrompt: config.systemPrompt ?? undefined,
+    mcpServers: config.mcpServers ?? undefined,
   });
 }
 
@@ -84,19 +89,7 @@ export function buildSessionConfig(
   if (!isProviderRegistered(options?.validProviders, record.provider)) {
     return null;
   }
-  const overrides = buildConfigOverrides(record);
-  return stripInternalPaseoMcpServer({
-    provider: record.provider,
-    cwd: record.cwd,
-    modeId: overrides.modeId,
-    model: overrides.model,
-    thinkingOptionId: overrides.thinkingOptionId,
-    featureValues: overrides.featureValues,
-    codexProviderInjectionId: overrides.codexProviderInjectionId,
-    extra: overrides.extra,
-    systemPrompt: overrides.systemPrompt,
-    mcpServers: overrides.mcpServers,
-  });
+  return { ...buildConfigOverrides(record), provider: record.provider, cwd: record.cwd };
 }
 
 export function isStoredAgentProviderAvailable(

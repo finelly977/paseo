@@ -16,6 +16,10 @@ const SERIALIZABLE_CONFIG_SCHEMA = z
     model: z.string().nullable().optional(),
     thinkingOptionId: z.string().nullable().optional(),
     featureValues: z.record(z.string(), z.unknown()).nullable().optional(),
+    orchestrationPresetId: z.string().nullable().optional(),
+    orchestrationRoleId: z.string().nullable().optional(),
+    orchestrationRoleName: z.string().nullable().optional(),
+    orchestrationBaseSystemPrompt: z.string().optional(),
     codexProviderInjectionId: z.string().nullable().optional(),
     extra: z.record(z.string(), z.any()).nullable().optional(),
     systemPrompt: z.string().nullable().optional(),
@@ -82,6 +86,10 @@ export type SerializableAgentConfig = Pick<
   | "model"
   | "thinkingOptionId"
   | "featureValues"
+  | "orchestrationPresetId"
+  | "orchestrationRoleId"
+  | "orchestrationRoleName"
+  | "orchestrationBaseSystemPrompt"
   | "codexProviderInjectionId"
   | "extra"
   | "systemPrompt"

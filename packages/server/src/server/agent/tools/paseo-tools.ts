@@ -1,3 +1,14 @@
+import { randomUUID } from "node:crypto";
+import { slugify } from "@getpaseo/protocol/branch-slug";
+import {
+  OrchestrationPresetSchema,
+  type OrchestrationWorkerRole,
+} from "@getpaseo/protocol/messages";
+import {
+  buildWorkerOrchestrationPrompt,
+  resolveOrchestrationWorker,
+} from "../orchestration-presets.js";
+import { composeSystemPromptParts } from "../system-prompt.js";
 import { z } from "zod";
 import { ensureValidJson } from "../../json-utils.js";
 import type { Logger } from "pino";
@@ -591,6 +602,7 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
     tools.set(name, {
       name,
       title: config.title,
+      annotations: config.annotations,
       description: config.description ?? name,
       inputSchema: config.inputSchema,
       outputSchema: config.outputSchema,
@@ -853,6 +865,8 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
     );
   const CreateAgentSettingsInputSchema = z
     .object({
+      codexProviderInjectionId: z.string().trim().min(1).optional(),
+      systemPrompt: z.string().optional(),
       modeId: z.string().optional().describe("Session mode to configure before the first run."),
       thinkingOptionId: z.string().optional().describe("Thinking option ID."),
       features: z
@@ -988,9 +1002,17 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
       .min(1, "Title is required")
       .max(60, "Title must be 60 characters or fewer")
       .describe("Short descriptive title (<= 60 chars) summarizing the agent's focus."),
-    provider: ProviderModelInputSchema.optional().describe(
-      "Provider/model pair, for example codex/gpt-5.4. Required unless `profile` supplies one.",
-    ),
+    orchestrationRole: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe("当前编排中的辅智能体角色 ID 或名称。"),
+    provider: (callerAgentId ? ProviderOrProviderModelInputSchema : ProviderModelInputSchema)
+      .optional()
+      .describe(
+        "Provider/model pair, for example codex/gpt-5.4. Required unless a saved profile or orchestrationRole supplies one.",
+      ),
     profile: z
       .string()
       .trim()
@@ -1106,10 +1128,16 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
       .describe("Legacy GitHub PR number. Prefer workspace.source.target.githubPrNumber."),
   };
   const requireProviderOrProfile = (
-    data: { provider?: string; profile?: string },
+    data: { provider?: string; profile?: string; orchestrationRole?: string },
     ctx: z.RefinementCtx,
   ) => {
-    if (!data.provider && !data.profile) {
+    if (data.orchestrationRole && !callerAgentId)
+      ctx.addIssue({
+        code: "custom",
+        path: ["orchestrationRole"],
+        message: "只能从已启用编排的智能体会话派发角色",
+      });
+    if (!data.provider && !data.profile && !data.orchestrationRole) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["provider"],
@@ -1442,12 +1470,29 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
     },
   );
 
+  function currentOrchestration() {
+    const id = resolveCallerAgent()?.config?.orchestrationPresetId;
+    return id ? agentManager.requireOrchestrationPreset(id) : null;
+  }
+
+  registerTool(
+    "get_active_orchestration",
+    {
+      annotations: { readOnlyHint: true },
+      title: "查询当前编排",
+      description: "查询当前智能体的编排、角色与工作区策略。",
+      inputSchema: {},
+      outputSchema: { preset: OrchestrationPresetSchema.nullable() },
+    },
+    async () => ({ content: [], structuredContent: { preset: currentOrchestration() } }),
+  );
+
   registerTool(
     "create_agent",
     {
       title: "Create agent",
       description:
-        "Create an agent. Agent-scoped creation defaults to your workspace and creates your subagent (omit workspaceId to stay in your current workspace). Top-level creation without workspaceId creates a new local workspace. Pass provider/model (for example codex/gpt-5.4) or a saved profile name/id, plus an initial prompt. The server validates provider availability, model, modeId, and thinkingOptionId upfront and returns effective runtime settings (model, thinkingOptionId, effectiveThinkingOptionId, currentModeId, features). Only call list_providers/list_models/inspect_provider if you don't know which target to use or need to diagnose an error.",
+        "Create an agent. Agent-scoped creation defaults to your workspace and creates your subagent (omit workspaceId to stay in your current workspace). Top-level creation without workspaceId creates a new local workspace. Pass orchestrationRole to use a configured worker (including its default workspace strategy), or pass provider/model (for example codex/gpt-5.4) or a saved profile, plus an initial prompt. The server validates provider availability, model, modeId, and thinkingOptionId upfront and returns effective runtime settings (model, thinkingOptionId, effectiveThinkingOptionId, currentModeId, features). Only call list_providers/list_models/inspect_provider if you don't know which target to use or need to diagnose an error.",
       inputSchema: createAgentInputSchema,
       outputSchema: {
         agentId: z.string(),
@@ -1455,6 +1500,8 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
         status: AgentStatusEnum,
         cwd: z.string(),
         workspaceId: z.string().optional(),
+        orchestrationPresetId: z.string().optional(),
+        orchestrationRoleId: z.string().optional(),
         sessionId: z.string().optional(),
         model: z.string().nullable(),
         thinkingOptionId: z.string().nullable(),
@@ -1470,7 +1517,14 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
     async (args: unknown) => {
       const resolvedArgs = await resolveCreateAgentToolArgs(args);
       const { parsedArgs, worktree } = resolvedArgs;
-      const resolvedLaunchConfig = resolveCreateAgentLaunchConfig(parsedArgs);
+      const {
+        resolvedLaunchConfig,
+        roleConfig,
+        workerConfig,
+        roleLabels,
+        workerPrompt,
+        isolatedWorktree,
+      } = resolveWorkerLaunch(parsedArgs);
       let requestedBackground: boolean;
       let notifyOnFinish: boolean;
       if (resolvedArgs.kind === "agent-scoped") {
@@ -1503,18 +1557,20 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
           provider: resolvedLaunchConfig.provider,
           title: parsedArgs.title,
           initialPrompt: parsedArgs.initialPrompt,
+          workerRolePrompt: workerPrompt,
+          config: workerConfig,
           cwd: resolvedArgs.cwd,
           workspaceId: resolvedArgs.workspaceId,
           thinking: resolvedLaunchConfig.thinkingOptionId,
           features: resolvedLaunchConfig.features,
-          labels: parsedArgs.labels,
+          labels: { ...parsedArgs.labels, ...roleLabels },
           mode: resolvedLaunchConfig.modeId,
           background: requestedBackground,
           notifyOnFinish,
           detached: resolvedArgs.detached,
           callerAgentId,
           callerContext,
-          worktree,
+          worktree: isolatedWorktree ?? worktree,
         },
       );
 
@@ -1525,6 +1581,7 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
           target.runtimeInfo?.sessionId?.trim() ||
           undefined;
         return {
+          ...roleConfig,
           ...(sessionId ? { sessionId } : {}),
           model: target.runtimeInfo?.model ?? target.config?.model ?? null,
           thinkingOptionId: configuredThinking,
@@ -1593,6 +1650,86 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
       return response;
     },
   );
+
+  function resolveWorkerLaunch(parsedArgs: ResolvedCreateAgentToolArgs["parsedArgs"]) {
+    const preset = currentOrchestration();
+    const role = resolveOrchestrationWorker(
+      preset,
+      parsedArgs.orchestrationRole,
+      parsedArgs.provider,
+    );
+    const base = {
+      workerConfig: {
+        systemPrompt: parsedArgs.settings?.systemPrompt,
+        codexProviderInjectionId: parsedArgs.settings?.codexProviderInjectionId,
+      },
+      roleConfig: {},
+      roleLabels: {},
+      workerPrompt: undefined,
+      isolatedWorktree: undefined,
+    };
+    if (!preset || !role) {
+      if (parsedArgs.provider && !parsedArgs.provider.includes("/"))
+        throw new Error(
+          "provider must be provider/model unless an orchestration role supplies the model",
+        );
+      return { ...base, resolvedLaunchConfig: resolveCreateAgentLaunchConfig(parsedArgs) };
+    }
+    const provider = parsedArgs.provider ?? role.provider;
+    const providerModel =
+      provider.includes("/") || !role.model ? provider : provider + "/" + role.model;
+    const resolvedLaunchConfig = resolveCreateAgentLaunchConfig({
+      ...parsedArgs,
+      provider: providerModel,
+      settings: {
+        modeId: role.modeId,
+        thinkingOptionId: role.thinkingOptionId,
+        ...parsedArgs.settings,
+        features: role.featureValues
+          ? { ...role.featureValues, ...parsedArgs.settings?.features }
+          : parsedArgs.settings?.features,
+      },
+    });
+    const roleConfig = {
+      orchestrationPresetId: preset.id,
+      orchestrationRoleId: role.id,
+      orchestrationRoleName: role.name,
+    };
+    const workerPrompt = buildWorkerOrchestrationPrompt(preset, role);
+    return {
+      resolvedLaunchConfig,
+      roleConfig,
+      workerPrompt,
+      roleLabels: Object.fromEntries(
+        Object.entries(roleConfig).map(([key, value]) => ["paseo." + key, value]),
+      ),
+      workerConfig: {
+        ...roleConfig,
+        systemPrompt: composeSystemPromptParts(workerPrompt, base.workerConfig.systemPrompt),
+        orchestrationBaseSystemPrompt: base.workerConfig.systemPrompt,
+        codexProviderInjectionId:
+          base.workerConfig.codexProviderInjectionId ?? role.codexProviderInjectionId,
+      },
+      isolatedWorktree: newRoleWorktree(parsedArgs, role),
+    };
+  }
+
+  function newRoleWorktree(
+    parsedArgs: ResolvedCreateAgentToolArgs["parsedArgs"],
+    role: OrchestrationWorkerRole,
+  ) {
+    if (
+      role.workspaceStrategy !== "worktree" ||
+      "workspace" in parsedArgs ||
+      ("workspaceId" in parsedArgs && parsedArgs.workspaceId)
+    )
+      return undefined;
+    const stem = slugify(role.id + "-" + parsedArgs.title).slice(0, 38);
+    return {
+      action: "branch-off" as const,
+      worktreeName: slugify(stem + "-" + randomUUID().slice(0, 8)),
+    };
+  }
 
   type ResolvedCreateAgentToolArgs =
     | {

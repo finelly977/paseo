@@ -196,6 +196,7 @@ interface TestDeps {
 
 function buildAgentManagerSpies() {
   return {
+    requireOrchestrationPreset: vi.fn(),
     createAgent: vi.fn(),
     waitForAgentEvent: vi.fn().mockResolvedValue({
       status: "idle",
@@ -799,13 +800,15 @@ function createPaseoWorktreeForMcpTest(options: {
     );
     options.broadcasts.push(result.workspace.workspaceId);
     options.createdWorkspaceIds?.push(result.workspace.workspaceId);
-    if (serviceOptions?.setupContinuation?.kind === "agent") {
+    const continuation = result.setupContinuation;
+    if (continuation) {
       return {
         ...result,
         setupContinuation: {
           kind: "agent",
-          startAfterAgentCreate: ({ agentId }) => {
-            options.startedAgentSetupIds?.push(agentId);
+          startAfterAgentCreate: (created) => {
+            options.startedAgentSetupIds?.push(created.agentId);
+            continuation.startAfterAgentCreate(created);
           },
         },
       };
@@ -6126,6 +6129,166 @@ describe("streamlined MCP dispatch optimizations", () => {
     });
     expect(byQuery.structuredContent.agents).toHaveLength(1);
     expect(byQuery.structuredContent.agents[0]).toMatchObject({ id: "other-agent-id" });
+  });
+
+  it("按编排角色、名称和唯一提供方派发；显式工作区覆盖自动隔离", async () => {
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    const parent = createManagedAgent({
+      id: "parent",
+      provider: "claude",
+      workspaceId: "shared",
+      cwd: REPO_CWD,
+      config: { provider: "claude", cwd: REPO_CWD, orchestrationPresetId: "p" },
+    });
+    const child = createManagedAgent({
+      id: "child",
+      provider: "codex",
+      workspaceId: "isolated",
+      cwd: TARGET_CWD,
+    });
+    spies.agentManager.getAgent.mockImplementation((id: string) =>
+      id === "parent" ? parent : child,
+    );
+    spies.agentManager.createAgent.mockResolvedValue(child);
+    const role = {
+      id: "critic",
+      name: "审查员",
+      provider: "codex",
+      model: "gpt-5.4",
+      thinkingOptionId: "high",
+      modeId: "full-access",
+      featureValues: { fast_mode: true },
+      codexProviderInjectionId: "api",
+      rolePrompt: "审查改动",
+      workspaceStrategy: "worktree",
+    };
+    const preset = {
+      id: "p",
+      name: "评审任务",
+      primary: { provider: "claude", rolePrompt: "主持" },
+      workflowPrompt: "先验证",
+      workers: [role],
+    };
+    spies.agentManager.requireOrchestrationPreset.mockReturnValue(preset);
+    const worktrees: CreatePaseoWorktreeInput[] = [];
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      callerAgentId: "parent",
+      logger,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      listActiveWorkspaces: async () => [
+        { workspaceId: "explicit", kind: "worktree", cwd: TARGET_CWD },
+      ],
+      createPaseoWorktree: async (input) => {
+        worktrees.push(input);
+        return {
+          worktree: { branchName: "critic", worktreePath: TARGET_CWD },
+          intent: { kind: "branch-off", branchName: "critic", baseBranch: "main" },
+          workspace: createPersistedWorkspaceRecord({
+            workspaceId: "isolated",
+            projectId: "test",
+            cwd: TARGET_CWD,
+            kind: "worktree",
+            displayName: "隔离",
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          }),
+          repoRoot: REPO_CWD,
+          created: true,
+        };
+      },
+    });
+    expect(
+      (await registeredTool(server, "get_active_orchestration").handler({})).structuredContent,
+    ).toEqual({ preset });
+    const tool = registeredTool(server, "create_agent");
+    const task = { title: "后端", initialPrompt: "核查代码", notifyOnFinish: false };
+    const r = await invokeToolWithParsedInput(tool, {
+      ...task,
+      orchestrationRole: "critic",
+      settings: { systemPrompt: "额外约束" },
+    });
+    expect(r.structuredContent).toMatchObject({
+      orchestrationPresetId: "p",
+      orchestrationRoleId: "critic",
+    });
+    expect(worktrees).toHaveLength(1);
+    expect(worktrees[0]).toMatchObject({
+      action: "branch-off",
+      cwd: REPO_CWD,
+      worktreeSlug: expect.stringMatching(/^critic-/),
+    });
+    expect(spies.agentManager.createAgent).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        provider: "codex",
+        model: "gpt-5.4",
+        modeId: "full-access",
+        thinkingOptionId: "high",
+        featureValues: { fast_mode: true },
+        codexProviderInjectionId: "api",
+        orchestrationRoleName: "审查员",
+        systemPrompt: expect.stringMatching(/审查改动[\s\S]*先验证[\s\S]*额外约束/),
+      }),
+      undefined,
+      expect.objectContaining({
+        workspaceId: "isolated",
+        labels: expect.objectContaining({
+          "paseo.orchestrationPresetId": "p",
+          "paseo.orchestrationRoleId": "critic",
+          "paseo.orchestrationRoleName": "审查员",
+        }),
+      }),
+    );
+    for (const fields of [
+      { orchestrationRole: "审查员" },
+      { provider: "codex/gpt-5.4" },
+      { provider: "codex" },
+    ]) {
+      await invokeToolWithParsedInput(tool, {
+        ...task,
+        ...fields,
+        workspaceId: "explicit",
+        settings: { thinkingOptionId: "xhigh", codexProviderInjectionId: "override" },
+      });
+      expect(spies.agentManager.createAgent).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          orchestrationRoleId: "critic",
+          model: "gpt-5.4",
+          thinkingOptionId: "xhigh",
+          codexProviderInjectionId: "override",
+        }),
+        undefined,
+        expect.objectContaining({ workspaceId: "explicit" }),
+      );
+    }
+    expect(worktrees).toHaveLength(1);
+    await expect(tool.handler({ ...task, orchestrationRole: "not-a-role" })).rejects.toThrow(
+      "可用角色：critic",
+    );
+    spies.agentManager.requireOrchestrationPreset.mockReturnValue({
+      ...preset,
+      workers: [
+        { ...role, provider: "custom-acp", model: "custom-model", workspaceStrategy: "shared" },
+      ],
+    });
+    await invokeToolWithParsedInput(tool, { ...task, orchestrationRole: "critic" });
+    expect(worktrees).toHaveLength(1);
+    expect(spies.agentManager.streamAgent).toHaveBeenLastCalledWith(
+      "child",
+      expect.stringMatching(/审查改动[\s\S]*核查代码/),
+      undefined,
+    );
+    spies.agentManager.requireOrchestrationPreset.mockReturnValue({
+      ...preset,
+      workers: [role, { ...role, id: "second" }],
+    });
+    await invokeToolWithParsedInput(tool, {
+      ...task,
+      provider: "codex/gpt-5.4",
+      workspaceId: "explicit",
+    });
+    expect(spies.agentManager.createAgent.mock.lastCall?.[0].orchestrationRoleId).toBeUndefined();
   });
 
   it("resolves create_agent profile defaults, applies overrides, and returns effective runtime settings", async () => {

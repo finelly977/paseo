@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { DaemonConfigStore, applyMutableProviderConfigToOverrides } from "./daemon-config-store.js";
-import { loadPersistedConfig } from "./persisted-config.js";
+import { loadPersistedConfig, savePersistedConfig } from "./persisted-config.js";
 import type { PersistedConfig } from "./persisted-config.js";
 import type { MutableDaemonConfig } from "@getpaseo/protocol/messages";
 
@@ -193,6 +193,12 @@ describe("DaemonConfigStore", () => {
   test("rolls back config when a field transition fails", () => {
     const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-daemon-config-store-"));
     tempDirs.push(paseoHome);
+    // 回滚应恢复变更之前的磁盘内容。首次启动默认启用 relay，此处显式建立关闭的初始状态。
+    const persisted = loadPersistedConfig(paseoHome);
+    savePersistedConfig(paseoHome, {
+      ...persisted,
+      daemon: { ...persisted.daemon, relay: { enabled: false } },
+    });
     const store = new DaemonConfigStore(paseoHome, {
       relay: { enabled: false },
       mcp: { injectIntoAgents: false },
@@ -488,6 +494,11 @@ describe("DaemonConfigStore", () => {
       undefined,
     );
 
+    const persisted = loadPersistedConfig(paseoHome);
+    savePersistedConfig(paseoHome, {
+      ...persisted,
+      agents: { ...persisted.agents, gitAi: store.get().gitAi },
+    });
     const next = store.patch({ removeProviders: ["gemini"] });
 
     expect(next.gitAi?.commitMessage).toEqual({
@@ -1155,7 +1166,7 @@ describe("DaemonConfigStore reload", () => {
     });
     writeConfig(paseoHome, {
       ...persisted,
-      daemon: { ...persisted.daemon, relay: { enabled: true } },
+      daemon: { ...persisted.daemon, relay: { enabled: !store.get().relay?.enabled } },
     });
     store.patch({ appendSystemPrompt: "patched elsewhere" });
 

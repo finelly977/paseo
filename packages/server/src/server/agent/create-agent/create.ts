@@ -78,6 +78,7 @@ export interface CreateAgentFromSessionInput {
 
 export interface CreateAgentFromMcpInput {
   kind: "mcp";
+  workerRolePrompt?: string;
   provider: string;
   title: string;
   initialPrompt?: string;
@@ -320,7 +321,7 @@ async function resolveMcpCreateAgent(
   if (createdWorktree) input.onWorktreeCreated?.(createdWorktree);
 
   const intent = await resolveCreateAgentIntent({
-    explicitWorkspaceId: setupContinuation ? createdWorkspaceId : input.workspaceId,
+    explicitWorkspaceId: createdWorkspaceId ?? input.workspaceId,
     caller: parentAgent
       ? { id: parentAgent.id, cwd: parentAgent.cwd, workspaceId: parentAgent.workspaceId }
       : null,
@@ -361,7 +362,13 @@ async function resolveMcpCreateAgent(
       owner: input.owner,
       env: input.env,
     },
-    prompt: trimmedPrompt ? trimmedPrompt : undefined,
+    // 这些提供方直接使用 systemPrompt；其余 ACP/自定义提供方可能仅支持普通首条消息。
+    prompt:
+      trimmedPrompt &&
+      input.workerRolePrompt &&
+      !["claude", "codex", "agy", "opencode", "pi", "omp"].includes(provider)
+        ? `${input.workerRolePrompt}\n\n${trimmedPrompt}`
+        : trimmedPrompt || undefined,
     setupContinuation,
     createdWorktree,
     background: input.background,

@@ -248,6 +248,56 @@ test("agent.remove.request 只移除 Paseo 记录和空工作区", async () => {
   });
 });
 
+test.each(["team", null])("编排 RPC 在同步消息送达运行中主会话之后才确认：%s", async (presetId) => {
+  const messages: SessionOutboundMessage[] = [];
+  const preset = {
+    id: "team",
+    name: "评审任务",
+    primary: { provider: "codex", rolePrompt: "主角色" },
+    workflowPrompt: "流程",
+    workers: [
+      {
+        id: "critic",
+        name: "审查员",
+        provider: "agy",
+        workspaceStrategy: "shared",
+        rolePrompt: "验收",
+      },
+    ],
+  };
+  const steerOrReplaceActiveTurn = vi.fn().mockResolvedValue({ status: "steered" });
+  const session = createSessionForTest({
+    messages,
+    agentManager: {
+      waitForAgentReload: vi.fn(),
+      waitForAgentClose: vi.fn(),
+      waitForBackgroundHistory: vi.fn(),
+      touchAgentActivity: vi.fn(),
+      setOrchestrationPreset: vi.fn().mockResolvedValue(presetId ? preset : null),
+      getAgent: vi.fn().mockReturnValue({ id: "a", provider: "codex", lifecycle: "running" }),
+      tryRunOutOfBand: vi.fn(() => false),
+      steerOrReplaceActiveTurn,
+    },
+  });
+  await session.handleMessage({
+    type: "agent.orchestration_preset.apply.request",
+    agentId: "a",
+    presetId,
+    requestId: "r",
+  });
+  expect(messages.filter((m) => m.type === "rpc_error")).toEqual([]);
+  expect(steerOrReplaceActiveTurn).toHaveBeenCalledTimes(1);
+  const prompt = steerOrReplaceActiveTurn.mock.calls[0][1];
+  for (const marker of presetId
+    ? ["评审任务", "主角色", "流程", "critic", "确认"]
+    : ["退出", "独立会话", "确认"])
+    expect(prompt).toContain(marker);
+  expect(messages).toContainEqual({
+    type: "agent.orchestration_preset.apply.response",
+    payload: { agentId: "a", presetId, requestId: "r", synced: true },
+  });
+});
+
 test("agent.runtime.release.request 只释放目标会话运行时", async () => {
   const targetAgentId = "11111111-1111-4111-8111-111111111111";
   const otherAgentId = "22222222-2222-4222-8222-222222222222";

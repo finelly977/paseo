@@ -3713,6 +3713,100 @@ test("createAgent passes daemon launch env through the provider launch context",
   });
 });
 
+test("编排定位只注入主会话启动配置；切换校验提供方、更新存储并发布状态", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "paseo-orchestration-"));
+  const client = new TestAgentClient();
+  const preset = {
+    id: "team",
+    name: "设计评审",
+    workflowPrompt: "先审查后实施",
+    primary: { provider: "codex", rolePrompt: "主设计师" },
+    workers: [
+      {
+        id: "critic",
+        name: "审查员",
+        provider: "agy",
+        model: "gemini",
+        rolePrompt: "查找缺陷",
+        workspaceStrategy: "worktree" as const,
+      },
+    ],
+  };
+  const storage = new AgentStorage(join(cwd, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { codex: client },
+    registry: storage,
+    logger,
+    appendSystemPrompt: "主机说明",
+    resolveOrchestrationPreset: (id) => {
+      if (id === "team") return preset;
+      if (id === "other")
+        return { ...preset, id, primary: { ...preset.primary, provider: "claude" } };
+    },
+  });
+  const config = {
+    cwd,
+    provider: "codex",
+    orchestrationPresetId: "team",
+    systemPrompt: "项目说明",
+  };
+  const a = await manager.createAgent(config, undefined, { workspaceId: "w" });
+  for (const marker of [
+    "项目说明",
+    "设计评审",
+    "先审查后实施",
+    "主设计师",
+    "critic",
+    "agy/gemini",
+    "worktree",
+    "查找缺陷",
+    "orchestrationRole",
+  ])
+    expect(client.createdConfigs[0].systemPrompt).toContain(marker);
+  expect(client.createdConfigs[0].daemonAppendSystemPrompt).toBe("主机说明");
+  expect((await storage.get(a.id))?.config?.systemPrompt).toBe("项目说明");
+  const states: string[] = [];
+  const unsubscribe = manager.subscribe((e) => {
+    if (e.type === "agent_state" && e.agent.id === a.id)
+      states.push(e.agent.config.orchestrationPresetId ?? "关闭");
+  });
+  await expect(manager.setOrchestrationPreset(a.id, "other")).rejects.toThrow(
+    "该编排要求主智能体为 claude，当前会话为 codex",
+  );
+  await expect(
+    manager.createAgent({ ...config, orchestrationPresetId: "missing" }, undefined, {
+      workspaceId: "w",
+    }),
+  ).rejects.toThrow("未找到编排配置");
+  await expect(
+    manager.createAgent({ ...config, orchestrationPresetId: "other" }, undefined, {
+      workspaceId: "w",
+    }),
+  ).rejects.toThrow("请新建会话使用");
+  await manager.setOrchestrationPreset(a.id, null);
+  expect((await storage.get(a.id))?.config?.orchestrationPresetId).toBeUndefined();
+  await manager.setOrchestrationPreset(a.id, "team");
+  expect((await storage.get(a.id))?.config?.orchestrationPresetId).toBe("team");
+  expect(states).toContain("关闭");
+  expect(states.at(-1)).toBe("team");
+  unsubscribe();
+  const worker = await manager.createAgent(
+    { ...config, orchestrationRoleId: "critic", orchestrationBaseSystemPrompt: "原项目提示" },
+    undefined,
+    {
+      workspaceId: "w",
+    },
+  );
+  expect(client.createdConfigs.at(-1)?.systemPrompt).toBe("项目说明");
+  await manager.setOrchestrationPreset(worker.id, null);
+  expect((await storage.get(worker.id))?.config).toMatchObject({ systemPrompt: "原项目提示" });
+  expect(manager.getAgent(worker.id)?.config.orchestrationRoleId).toBeUndefined();
+  await manager.closeAgent(a.id);
+  await expect(manager.setOrchestrationPreset(a.id, "other")).rejects.toThrow("请新建会话使用");
+  await manager.setOrchestrationPreset(a.id, null);
+  expect((await storage.get(a.id))?.config?.orchestrationPresetId).toBeUndefined();
+});
+
 test("createAgent resolves a Codex provider injection into runtime config and env", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-codex-injection-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);

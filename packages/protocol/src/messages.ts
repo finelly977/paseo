@@ -348,6 +348,45 @@ export const CodexProviderInjectionsSchema = z
     }
   });
 
+export const OrchestrationWorkspaceStrategySchema = z.enum(["shared", "worktree"]);
+export const OrchestrationPrimaryAgentSchema = z.object({
+  provider: z.string().trim().min(1),
+  model: z.string().trim().min(1).optional(),
+  modeId: z.string().trim().min(1).optional(),
+  thinkingOptionId: z.string().trim().min(1).optional(),
+  featureValues: z.record(z.string(), z.unknown()).optional(),
+  codexProviderInjectionId: z.string().trim().min(1).optional(),
+  rolePrompt: z.string().default(""),
+});
+export const OrchestrationWorkerRoleSchema = OrchestrationPrimaryAgentSchema.extend({
+  id: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  workspaceStrategy: OrchestrationWorkspaceStrategySchema.default("shared"),
+});
+function validateOrchestrationIds(entries: { id: string }[], ctx: z.RefinementCtx) {
+  const seen = new Set<string>();
+  entries.forEach(({ id }, index) => {
+    if (seen.has(id))
+      ctx.addIssue({ code: "custom", path: [index, "id"], message: `编排配置中的 ID 重复：${id}` });
+    seen.add(id);
+  });
+}
+export const OrchestrationPresetSchema = z.object({
+  id: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  description: z.string().optional(),
+  workflowPrompt: z.string().optional(),
+  primary: OrchestrationPrimaryAgentSchema,
+  workers: z.array(OrchestrationWorkerRoleSchema).min(1).superRefine(validateOrchestrationIds),
+});
+export const OrchestrationPresetsSchema = z
+  .array(OrchestrationPresetSchema)
+  .superRefine(validateOrchestrationIds);
+export type OrchestrationWorkspaceStrategy = z.infer<typeof OrchestrationWorkspaceStrategySchema>;
+export type OrchestrationPrimaryAgent = z.infer<typeof OrchestrationPrimaryAgentSchema>;
+export type OrchestrationWorkerRole = z.infer<typeof OrchestrationWorkerRoleSchema>;
+export type OrchestrationPreset = z.infer<typeof OrchestrationPresetSchema>;
+
 export const MutableDaemonConfigSchema = z
   .object({
     mcp: z
@@ -381,6 +420,7 @@ export const MutableDaemonConfigSchema = z
     appendSystemPrompt: z.string().default(""),
     terminalProfiles: z.array(TerminalProfileSchema).optional(),
     agentProfiles: z.array(AgentProfileSchema).optional(),
+    orchestrationPresets: OrchestrationPresetsSchema.optional(),
     codexProviderInjections: CodexProviderInjectionsSchema.optional(),
     pluginsEnabled: z.boolean().optional(),
     plugins: z.record(PluginIdSchema, PluginSourceSchema).optional(),
@@ -410,6 +450,7 @@ export const MutableDaemonConfigPatchSchema = z
     appendSystemPrompt: z.string().optional(),
     terminalProfiles: z.array(TerminalProfileSchema).optional(),
     agentProfiles: z.array(AgentProfileSchema).optional(),
+    orchestrationPresets: OrchestrationPresetsSchema.optional(),
     codexProviderInjections: CodexProviderInjectionsSchema.optional(),
     pluginsEnabled: z.boolean().optional(),
     plugins: z.record(PluginIdSchema, PluginSourceSchema).optional(),
@@ -579,6 +620,9 @@ const McpServerConfigSchema = z.discriminatedUnion("type", [
 ]);
 
 const AgentSessionConfigSchema = z.object({
+  orchestrationPresetId: z.string().trim().min(1).optional(),
+  orchestrationRoleId: z.string().trim().min(1).optional(),
+  orchestrationRoleName: z.string().trim().min(1).optional(),
   provider: AgentProviderSchema,
   cwd: z.string(),
   modeId: z.string().optional(),
@@ -960,6 +1004,9 @@ const AgentActiveTurnPayloadSchema = z.object({
 });
 
 export const AgentSnapshotPayloadSchema = z.object({
+  orchestrationPresetId: z.string().trim().min(1).optional(),
+  orchestrationRoleId: z.string().trim().min(1).optional(),
+  orchestrationRoleName: z.string().trim().min(1).optional(),
   id: z.string(),
   provider: AgentProviderSchema,
   cwd: z.string(),
@@ -2057,6 +2104,28 @@ export const AgentConfigApplyResponseMessageSchema = z.object({
   type: z.literal("agent.config.apply.response"),
   payload: AgentActionResponsePayloadSchema,
 });
+
+export const AgentOrchestrationPresetApplyRequestMessageSchema = z.object({
+  type: z.literal("agent.orchestration_preset.apply.request"),
+  agentId: z.string(),
+  presetId: z.string().trim().min(1).nullable(),
+  requestId: z.string(),
+});
+export const AgentOrchestrationPresetApplyResponseMessageSchema = z.object({
+  type: z.literal("agent.orchestration_preset.apply.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    presetId: z.string().nullable(),
+    synced: z.boolean(),
+  }),
+});
+export type AgentOrchestrationPresetApplyRequestMessage = z.infer<
+  typeof AgentOrchestrationPresetApplyRequestMessageSchema
+>;
+export type AgentOrchestrationPresetApplyResponseMessage = z.infer<
+  typeof AgentOrchestrationPresetApplyResponseMessageSchema
+>;
 
 export const AgentCodexProviderInjectionApplyRequestMessageSchema = z.object({
   type: z.literal("agent.codex_provider_injection.apply.request"),
@@ -3301,6 +3370,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   SetAgentThinkingRequestMessageSchema,
   SetAgentFeatureRequestMessageSchema,
   AgentConfigApplyRequestMessageSchema,
+  AgentOrchestrationPresetApplyRequestMessageSchema,
   AgentCodexProviderInjectionApplyRequestMessageSchema,
   AgentDetachRequestMessageSchema,
   AgentRewindRequestMessageSchema,
@@ -3725,6 +3795,7 @@ export const ServerInfoStatusPayloadSchema = z
         agentProfiles: z.boolean().optional(),
         // COMPAT(agentConfigApply): added in v0.3.2, remove gate after 2027-02-11.
         agentConfigApply: z.boolean().optional(),
+        orchestrationPresets: z.boolean().optional(),
         // COMPAT(codexProviderInjection): 二开于 2026-09-17 新增，2027-03-17 后移除能力门控。
         codexProviderInjection: z.boolean().optional(),
         codexPluginMarket: z.boolean().optional(),
@@ -6582,6 +6653,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SetAgentThinkingResponseMessageSchema,
   SetAgentFeatureResponseMessageSchema,
   AgentConfigApplyResponseMessageSchema,
+  AgentOrchestrationPresetApplyResponseMessageSchema,
   AgentCodexProviderInjectionApplyResponseMessageSchema,
   AgentDetachResponseMessageSchema,
   AgentRemoveResponseSchema,

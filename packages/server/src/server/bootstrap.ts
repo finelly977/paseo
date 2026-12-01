@@ -414,6 +414,7 @@ export interface PaseoDaemonConfig {
   appendSystemPrompt?: string;
   terminalProfiles?: TerminalProfile[];
   agentProfiles?: AgentProfile[];
+  orchestrationPresets?: MutableDaemonConfig["orchestrationPresets"];
   codexProviderInjections?: MutableDaemonConfig["codexProviderInjections"];
   providerCatalogRefreshTimeoutMs?: number;
   pluginsEnabled?: boolean;
@@ -569,6 +570,7 @@ function createInitialMutableDaemonConfig(config: PaseoDaemonConfig): MutableDae
     autoArchiveAfterMerge: config.autoArchiveAfterMerge ?? false,
     enableTerminalAgentHooks: config.enableTerminalAgentHooks ?? false,
     appendSystemPrompt: config.appendSystemPrompt ?? "",
+    orchestrationPresets: config.orchestrationPresets,
     ...createMutablePluginConfig(config),
   };
 
@@ -930,6 +932,8 @@ export async function createPaseoDaemon(
     providerDefinitions: initialAgentManagerState.providerDefinitions,
     registry: agentStorage,
     appendSystemPrompt: config.appendSystemPrompt,
+    resolveOrchestrationPreset: (id) =>
+      daemonConfigStore.get().orchestrationPresets?.find((entry) => entry.id === id),
     resolveCodexProviderInjection: (id) =>
       daemonConfigStore.get().codexProviderInjections?.find((entry) => entry.id === id) ?? null,
     onWorkspaceStateMayHaveChanged: ({ cwd }) => {

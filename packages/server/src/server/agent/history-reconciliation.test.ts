@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 
+import { InMemoryAgentTimelineStore } from "./agent-timeline-store.js";
 import { reconcileProviderHistory } from "./history-reconciliation.js";
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
 
@@ -16,6 +17,23 @@ const assistant = (text: string, messageId: string) => ({
 });
 
 describe("reconcileProviderHistory", () => {
+  test("冷恢复后旧客户端消息标识仍能定位到 ACP 回放的用户消息", () => {
+    const store = new InMemoryAgentTimelineStore();
+    const rows = reconcileProviderHistory(
+      [
+        {
+          seq: 1,
+          timestamp: new Date(0).toISOString(),
+          item: { ...user("继续", "client"), messageId: "old-id" },
+        },
+      ],
+      [{ item: { type: "user_message", text: "继续", messageId: "agy:native:0" } }],
+    );
+    store.initialize("a", { rows });
+    expect(rows[0].item).toMatchObject({ messageId: "old-id", clientMessageId: "client" });
+    expect(store.resolveProviderMessageId("a", "old-id")).toBe("agy:native:0");
+    expect(store.resolveProviderMessageId("a", "client")).toBe("agy:native:0");
+  });
   test("完整原生历史提供的回合身份同时写入新行和既有匹配行", () => {
     const item = assistant("相同内容", "message");
     const canonical: AgentTimelineRow[] = [{ seq: 1, timestamp: "2026-11-08T00:00:00.000Z", item }];

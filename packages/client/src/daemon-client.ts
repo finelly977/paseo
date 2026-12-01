@@ -3468,6 +3468,29 @@ export class DaemonClient {
     return payload.notice ?? null;
   }
 
+  async applyAgentOrchestrationPreset(
+    agentId: string,
+    presetId: string | null,
+  ): Promise<{ agentId: string; presetId: string | null; synced: boolean }> {
+    const requestId = this.createRequestId();
+    const payload = await this.sendRequest({
+      requestId,
+      message: SessionInboundMessageSchema.parse({
+        type: "agent.orchestration_preset.apply.request",
+        agentId,
+        presetId,
+        requestId,
+      }),
+      options: { skipQueue: true },
+      select: (msg) =>
+        msg.type === "agent.orchestration_preset.apply.response" &&
+        msg.payload.requestId === requestId
+          ? msg.payload
+          : null,
+    });
+    return { agentId: payload.agentId, presetId: payload.presetId, synced: payload.synced };
+  }
+
   async applyCodexProviderInjection(
     agentId: string,
     injectionId: string,

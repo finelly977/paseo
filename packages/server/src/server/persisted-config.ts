@@ -11,6 +11,7 @@ import type { AgentProviderRuntimeSettingsMap } from "./agent/provider-launch-co
 import { ensurePrivateFile, writePrivateFileAtomicSync } from "./private-files.js";
 import {
   AgentProfileSchema,
+  OrchestrationPresetsSchema,
   CodexProviderInjectionsSchema,
   GitAiConfigSchema,
   PluginIdSchema,
@@ -275,6 +276,7 @@ export const PersistedConfigSchema = z
         appendSystemPrompt: z.string().optional(),
         terminalProfiles: z.array(TerminalProfileSchema).optional(),
         agentProfiles: z.array(AgentProfileSchema).optional(),
+        orchestrationPresets: OrchestrationPresetsSchema.optional(),
         codexProviderInjections: CodexProviderInjectionsSchema.optional(),
         cors: z
           .object({

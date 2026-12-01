@@ -29,6 +29,7 @@ interface SupportedMutableConfigPatch {
   appendSystemPrompt?: string;
   terminalProfiles?: MutableDaemonConfig["terminalProfiles"];
   agentProfiles?: MutableDaemonConfig["agentProfiles"];
+  orchestrationPresets?: MutableDaemonConfig["orchestrationPresets"];
   codexProviderInjections?: MutableDaemonConfig["codexProviderInjections"];
   pluginsEnabled?: boolean;
   plugins?: MutableDaemonConfig["plugins"];
@@ -219,6 +220,7 @@ const RELOADABLE_PATHS = [
   "daemon.appendSystemPrompt",
   "daemon.terminalProfiles",
   "daemon.agentProfiles",
+  "daemon.orchestrationPresets",
   "daemon.codexProviderInjections",
   "app.baseUrl",
   "agents.providers",
@@ -243,6 +245,7 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["daemon.appendSystemPrompt", "appendSystemPrompt"],
   ["daemon.terminalProfiles", "terminalProfiles"],
   ["daemon.agentProfiles", "agentProfiles"],
+  ["daemon.orchestrationPresets", "orchestrationPresets"],
   ["daemon.codexProviderInjections", "codexProviderInjections"],
   ["app.baseUrl", "app.baseUrl"],
   ["agents.providers", "providers"],
@@ -287,6 +290,18 @@ function compactOwnedPaths(paths: readonly string[], owners: readonly string[]):
   return Array.from(compacted).sort();
 }
 
+function pickAgentPresetPatch(patch: MutableDaemonConfigPatch) {
+  return {
+    ...(patch.agentProfiles !== undefined ? { agentProfiles: patch.agentProfiles } : {}),
+    ...(patch.orchestrationPresets !== undefined
+      ? { orchestrationPresets: patch.orchestrationPresets }
+      : {}),
+    ...(patch.codexProviderInjections !== undefined
+      ? { codexProviderInjections: patch.codexProviderInjections }
+      : {}),
+  };
+}
+
 function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMutableConfigPatch {
   return {
     ...(patch.relay?.enabled !== undefined ? { relay: { enabled: patch.relay.enabled } } : {}),
@@ -312,10 +327,7 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
       ? { appendSystemPrompt: patch.appendSystemPrompt }
       : {}),
     ...(patch.terminalProfiles !== undefined ? { terminalProfiles: patch.terminalProfiles } : {}),
-    ...(patch.agentProfiles !== undefined ? { agentProfiles: patch.agentProfiles } : {}),
-    ...(patch.codexProviderInjections !== undefined
-      ? { codexProviderInjections: patch.codexProviderInjections }
-      : {}),
+    ...pickAgentPresetPatch(patch),
     ...(patch.pluginsEnabled !== undefined ? { pluginsEnabled: patch.pluginsEnabled } : {}),
     ...(patch.plugins !== undefined ? { plugins: patch.plugins } : {}),
   };
@@ -696,6 +708,9 @@ function mergeMutableDaemonPatch(
   if (patch.appendSystemPrompt !== undefined) next.appendSystemPrompt = patch.appendSystemPrompt;
   if (patch.terminalProfiles !== undefined) next.terminalProfiles = patch.terminalProfiles;
   if (patch.agentProfiles !== undefined) next.agentProfiles = patch.agentProfiles;
+  if (patch.orchestrationPresets !== undefined) {
+    next.orchestrationPresets = patch.orchestrationPresets;
+  }
   if (patch.codexProviderInjections !== undefined) {
     next.codexProviderInjections = patch.codexProviderInjections;
   }

@@ -1,3 +1,4 @@
+import { buildOrchestrationSwitchSyncPrompt } from "./agent/orchestration-presets.js";
 import equal from "fast-deep-equal";
 import { searchConversations } from "./agent/conversation-search.js";
 import { v4 as uuidv4 } from "uuid";
@@ -2301,6 +2302,8 @@ export class Session {
 
   private dispatchAgentRelationshipMessage(msg: SessionInboundMessage): Promise<void> | undefined {
     switch (msg.type) {
+      case "agent.orchestration_preset.apply.request":
+        return this.handleOrchestrationPresetApplyRequest(msg);
       case "agent.detach.request":
         return this.handleDetachAgentRequest(msg.agentId, msg.requestId);
       default:
@@ -4097,6 +4100,46 @@ export class Session {
       });
     } finally {
       releaseInitiator();
+    }
+  }
+
+  private async handleOrchestrationPresetApplyRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.orchestration_preset.apply.request" }>,
+  ): Promise<void> {
+    const { agentId, presetId, requestId } = msg;
+    let saved = false;
+    try {
+      const preset = await this.agentManager.setOrchestrationPreset(agentId, presetId);
+      saved = true;
+      await sendPromptToAgent({
+        agentId,
+        agentManager: this.agentManager,
+        agentStorage: this.agentStorage,
+        prompt: buildOrchestrationSwitchSyncPrompt(preset),
+        activeTurnBehavior: "steer",
+        unarchive: true,
+        logger: this.sessionLogger,
+      });
+      this.emit({
+        type: "agent.orchestration_preset.apply.response",
+        payload: { agentId, presetId, requestId, synced: true },
+      });
+    } catch (error) {
+      this.sessionLogger.error(
+        { err: error, agentId, presetId },
+        "Failed to switch orchestration preset",
+      );
+      this.emit({
+        type: "rpc_error",
+        payload: {
+          requestId,
+          requestType: msg.type,
+          code: "orchestration_preset_failed",
+          error: saved
+            ? `编排已保存，但同步消息未送达：${getErrorMessage(error)}。请重试切换。`
+            : getErrorMessage(error),
+        },
+      });
     }
   }
 

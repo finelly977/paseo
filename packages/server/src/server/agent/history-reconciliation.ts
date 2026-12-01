@@ -386,6 +386,13 @@ function mergeMatchedRow(
 ): AgentTimelineRow {
   return {
     ...canonical,
+    // 客户端继续使用原显示标识，撤回则使用这次来自提供方的标识（包括 ACP 回放生成的标识）。
+    ...(provider.item.type === "user_message" &&
+    provider.item.messageId &&
+    canonical.item.type === "user_message" &&
+    provider.item.messageId !== canonical.item.messageId
+      ? { providerMessageId: provider.item.messageId }
+      : {}),
     item: mergeCanonicalIdentity(canonical.item, provider.item),
   };
 }

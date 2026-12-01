@@ -625,6 +625,11 @@ export interface AgentSessionConfig {
   sandboxMode?: string;
   networkAccess?: boolean;
   webSearch?: boolean;
+  orchestrationPresetId?: string;
+  orchestrationRoleId?: string;
+  orchestrationRoleName?: string;
+  /** 显式切换辅会话的编排时，恢复未拼接旧角色定位的项目提示词。 */
+  orchestrationBaseSystemPrompt?: string;
   /**
    * 当前会话选择的守护进程级 Codex 服务商注入。运行时配置和环境变量
    * 在会话启动时解析。

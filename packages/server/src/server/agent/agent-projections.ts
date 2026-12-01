@@ -113,6 +113,9 @@ export function toAgentPayload(
     provider: agent.provider,
     cwd: agent.cwd,
     ...(agent.workspaceId ? { workspaceId: agent.workspaceId } : {}),
+    orchestrationPresetId: agent.config.orchestrationPresetId,
+    orchestrationRoleId: agent.config.orchestrationRoleId,
+    orchestrationRoleName: agent.config.orchestrationRoleName,
     model: agent.config.model ?? null,
     thinkingOptionId,
     effectiveThinkingOptionId,
@@ -132,7 +135,7 @@ export function toAgentPayload(
     availableModes: cloneAvailableModes(agent.availableModes),
     features: normalizeFeatures(agent.features),
     pendingPermissions: sanitizePendingPermissions(agent.pendingPermissions),
-    persistence: sanitizePersistenceHandle(agent.persistence),
+    persistence: toPublicPersistenceHandle(agent.persistence),
     title: options?.title ?? null,
     labels: agent.labels,
   };
@@ -211,6 +214,7 @@ export function buildStoredAgentPayload(
   const updatedAt = new Date(resolveStoredAgentPayloadUpdatedAt(record));
   const lastUserMessageAt = record.lastUserMessageAt ? new Date(record.lastUserMessageAt) : null;
 
+  const config = record.config ?? {};
   const runtimeInfo = buildStoredRuntimeInfo(record);
   const providerAvailable = isStoredAgentProviderAvailable(record, validProviders);
   const persistence = buildStoredPersistenceHandle(record, validProviders);
@@ -220,11 +224,14 @@ export function buildStoredAgentPayload(
     provider: record.provider,
     cwd: record.cwd,
     ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}),
-    model: record.config?.model ?? null,
-    thinkingOptionId: record.config?.thinkingOptionId ?? null,
+    orchestrationPresetId: config.orchestrationPresetId ?? undefined,
+    orchestrationRoleId: config.orchestrationRoleId ?? undefined,
+    orchestrationRoleName: config.orchestrationRoleName ?? undefined,
+    model: config.model ?? null,
+    thinkingOptionId: config.thinkingOptionId ?? null,
     effectiveThinkingOptionId: resolveEffectiveThinkingOptionId({
       runtimeInfo,
-      configuredThinkingOptionId: record.config?.thinkingOptionId ?? null,
+      configuredThinkingOptionId: config.thinkingOptionId ?? null,
     }),
     ...(runtimeInfo ? { runtimeInfo } : {}),
     createdAt: createdAt.toISOString(),
@@ -235,7 +242,7 @@ export function buildStoredAgentPayload(
     currentModeId: record.lastModeId ?? null,
     availableModes: [],
     pendingPermissions: [],
-    persistence,
+    persistence: toPublicPersistenceHandle(persistence),
     title: record.title ?? null,
     requiresAttention: record.requiresAttention ?? false,
     attentionReason: record.attentionReason ?? null,
@@ -323,6 +330,13 @@ function buildSerializableConfig(config: AgentSessionConfig): SerializableAgentC
       serializable.featureValues = featureValues;
     }
   }
+  if (config.orchestrationBaseSystemPrompt !== undefined)
+    serializable.orchestrationBaseSystemPrompt = config.orchestrationBaseSystemPrompt;
+  if (config.orchestrationPresetId)
+    serializable.orchestrationPresetId = config.orchestrationPresetId;
+  if (config.orchestrationRoleId) serializable.orchestrationRoleId = config.orchestrationRoleId;
+  if (config.orchestrationRoleName)
+    serializable.orchestrationRoleName = config.orchestrationRoleName;
   if (config.codexProviderInjectionId) {
     serializable.codexProviderInjectionId = config.codexProviderInjectionId;
   }
@@ -350,6 +364,19 @@ function sanitizePendingPermissions(
       metadata: sanitizeMetadata(request.metadata),
     }),
   );
+}
+
+// 撤回前缀由守护进程持有；不能把整段对话随每次 agent_state 重发给客户端。
+function toPublicPersistenceHandle(
+  handle: AgentPersistenceHandle | null,
+): AgentPersistenceHandle | null {
+  if (!handle?.metadata || !Object.hasOwn(handle.metadata, "rewoundTimelinePrefix"))
+    return sanitizePersistenceHandle(handle);
+  const metadata = { ...handle.metadata };
+  delete metadata.rewoundTimelinePrefix;
+  delete metadata.rewoundContext;
+  delete metadata.agyUserMessageIds;
+  return sanitizePersistenceHandle({ ...handle, metadata });
 }
 
 function sanitizePersistenceHandle(

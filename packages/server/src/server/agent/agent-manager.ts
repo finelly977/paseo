@@ -16,7 +16,12 @@ import {
 } from "@getpaseo/protocol/agent-labels";
 import type { Logger } from "pino";
 import { z } from "zod";
-import type { CodexProviderInjection } from "@getpaseo/protocol/messages";
+import {
+  assertOrchestrationProvider,
+  buildPrimaryOrchestrationPrompt,
+} from "./orchestration-presets.js";
+import { composeSystemPromptParts } from "./system-prompt.js";
+import type { OrchestrationPreset, CodexProviderInjection } from "@getpaseo/protocol/messages";
 import type { TerminalManager } from "../../terminal/terminal-manager.js";
 
 import {
@@ -189,6 +194,35 @@ export function applyCodexProviderInjection(
   };
 }
 
+function switchOrchestrationConfig<
+  T extends {
+    orchestrationRoleId?: string | null;
+    orchestrationBaseSystemPrompt?: string;
+    systemPrompt?: string | null;
+  },
+>(current: T, labels: Record<string, string>, presetId: string | null) {
+  const config = { ...current, orchestrationPresetId: presetId ?? undefined };
+  if (!current.orchestrationRoleId) return { config, labels };
+  // 用户显式切换后，当前会话接受新的主角色。父子关系不变，旧辅角色的定位不再参与冷启动。
+  const retainedLabels = { ...labels };
+  for (const key of [
+    "paseo.orchestrationRoleId",
+    "paseo.orchestrationRoleName",
+    "paseo.orchestrationPresetId",
+  ])
+    delete retainedLabels[key];
+  return {
+    config: {
+      ...config,
+      systemPrompt: current.orchestrationBaseSystemPrompt,
+      orchestrationRoleId: undefined,
+      orchestrationRoleName: undefined,
+      orchestrationBaseSystemPrompt: undefined,
+    },
+    labels: retainedLabels,
+  };
+}
+
 function buildStoredAgentConfig(record: StoredAgentRecord): AgentSessionConfig {
   const config: AgentSessionConfig = {
     provider: record.provider,
@@ -205,6 +239,14 @@ function buildStoredAgentConfig(record: StoredAgentRecord): AgentSessionConfig {
   if (record.config.featureValues != null) {
     config.featureValues = record.config.featureValues;
   }
+  if (record.config.orchestrationBaseSystemPrompt !== undefined)
+    config.orchestrationBaseSystemPrompt = record.config.orchestrationBaseSystemPrompt;
+  if (record.config.orchestrationPresetId != null)
+    config.orchestrationPresetId = record.config.orchestrationPresetId;
+  if (record.config.orchestrationRoleId != null)
+    config.orchestrationRoleId = record.config.orchestrationRoleId;
+  if (record.config.orchestrationRoleName != null)
+    config.orchestrationRoleName = record.config.orchestrationRoleName;
   if (record.config.codexProviderInjectionId != null) {
     config.codexProviderInjectionId = record.config.codexProviderInjectionId;
   }
@@ -329,6 +371,7 @@ export interface AgentManagerOptions {
   paseoToolsEnabled?: boolean;
   paseoToolCatalogFactory?: PaseoToolCatalogFactory;
   appendSystemPrompt?: string;
+  resolveOrchestrationPreset?: (presetId: string) => OrchestrationPreset | undefined;
   resolveCodexProviderInjection?: (id: string) => CodexProviderInjection | null;
   agentStreamCoalesceWindowMs?: number;
   durableTimelineCoalesceWindowMs?: number;
@@ -905,6 +948,7 @@ export class AgentManager {
   private logger: Logger;
   private readonly rescueTimeouts: Required<AgentManagerRescueTimeouts>;
   private readonly beforeSteerUnavailableFallback?: AgentManagerOptions["beforeSteerUnavailableFallback"];
+  private readonly resolveOrchestrationPreset?: AgentManagerOptions["resolveOrchestrationPreset"];
   private readonly resolveCodexProviderInjection?: AgentManagerOptions["resolveCodexProviderInjection"];
   private acceptingAgentRegistrations = true;
 
@@ -918,6 +962,7 @@ export class AgentManager {
     this.mcpAuthToken = options?.mcpAuthToken ?? null;
     this.configurePaseoTools(options);
     this.appendSystemPrompt = options.appendSystemPrompt ?? "";
+    this.resolveOrchestrationPreset = options.resolveOrchestrationPreset;
     this.resolveCodexProviderInjection = options.resolveCodexProviderInjection;
     this.logger = options.logger.child({ module: "agent", component: "agent-manager" });
     this.durableTimelineBuffer = this.createDurableTimelineBuffer(options);
@@ -2536,6 +2581,37 @@ export class AgentManager {
     this.touchUpdatedAt(agent);
     await this.persistSnapshot(agent, { title: normalizedTitle });
     this.emitState(agent, { persist: false });
+  }
+
+  requireOrchestrationPreset(id: string): OrchestrationPreset {
+    const preset = this.resolveOrchestrationPreset?.(id);
+    if (!preset) throw new Error(`未找到编排配置：${id}`);
+    return preset;
+  }
+
+  async setOrchestrationPreset(
+    agentId: string,
+    presetId: string | null,
+  ): Promise<OrchestrationPreset | null> {
+    const live = this.agents.get(agentId);
+    const record = live ? null : await this.registry?.get(agentId);
+    const provider = live?.provider ?? record?.provider;
+    if (!provider) throw new Error(`未找到会话：${agentId}`);
+    const preset = presetId === null ? null : this.requireOrchestrationPreset(presetId);
+    if (preset) assertOrchestrationProvider(preset, provider);
+    if (live) {
+      Object.assign(live, switchOrchestrationConfig(live.config, live.labels, presetId));
+      this.touchUpdatedAt(live);
+      await this.persistSnapshot(live);
+      this.emitState(live, { persist: false });
+    } else if (record && this.registry) {
+      await this.registry.upsert({
+        ...record,
+        updatedAt: new Date().toISOString(),
+        ...switchOrchestrationConfig(record.config ?? {}, record.labels, presetId),
+      });
+    }
+    return preset;
   }
 
   async setLabels(agentId: string, labels: Record<string, string>): Promise<void> {
@@ -5878,6 +5954,14 @@ export class AgentManager {
         mcpAuthToken: this.mcpAuthToken,
       }),
     );
+    if (storedConfig.orchestrationPresetId && !storedConfig.orchestrationRoleId) {
+      const preset = this.requireOrchestrationPreset(storedConfig.orchestrationPresetId);
+      assertOrchestrationProvider(preset, storedConfig.provider);
+      launchConfig.systemPrompt = composeSystemPromptParts(
+        launchConfig.systemPrompt,
+        buildPrimaryOrchestrationPrompt(preset),
+      );
+    }
     let launchEnv = env;
     if (storedConfig.codexProviderInjectionId) {
       if (!this.resolveCodexProviderInjection) {
