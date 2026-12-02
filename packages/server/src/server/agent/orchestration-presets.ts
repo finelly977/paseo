@@ -17,7 +17,9 @@ export function buildPrimaryOrchestrationPrompt(preset: OrchestrationPreset): st
       (role) =>
         `- ${role.name}（id: ${role.id}；提供方：${role.provider}${role.model ? "/" + role.model : ""}；工作区：${role.workspaceStrategy}）：${role.rolePrompt}`,
     ),
-    '调用 create_agent 时传 orchestrationRole: "<roleId>"，即可应用该角色的配置、工作区策略与定位提示词。',
+    '首次派发角色时，调用 create_agent(orchestrationRole: "<roleId>") 创建子智能体，自动应用角色配置、工作区策略与定位提示词。',
+    '同一角色的后续任务优先调用 send_agent_prompt(orchestrationRole: "<roleId>", prompt: "...")，也可指定已有 agentId，以保留上下文与缓存。',
+    "不确定已有子智能体时，调用 get_active_orchestration 查看 workers 列表。仅在需要并行执行或隔离全新上下文时再次调用 create_agent。",
   ].join("\n");
 }
 
@@ -36,10 +38,19 @@ export function buildOrchestrationSwitchSyncPrompt(preset: OrchestrationPreset |
 
 export function resolveOrchestrationWorker(
   preset: OrchestrationPreset | null,
+  roleKey: string,
+): OrchestrationWorkerRole;
+export function resolveOrchestrationWorker(
+  preset: OrchestrationPreset | null,
+  roleKey?: string,
+  providerModel?: string,
+): OrchestrationWorkerRole | undefined;
+export function resolveOrchestrationWorker(
+  preset: OrchestrationPreset | null,
   roleKey?: string,
   providerModel?: string,
 ): OrchestrationWorkerRole | undefined {
-  if (roleKey) {
+  if (roleKey !== undefined) {
     if (!preset) throw new Error("当前会话未启用编排，不能指定辅智能体角色");
     const exact = preset.workers.find((role) => role.id === roleKey);
     if (exact) return exact;

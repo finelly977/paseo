@@ -682,7 +682,7 @@
 
 - 已通过官方 App 完成首次安装并启用 Computer Use 或 Chrome 插件的 Windows 用户，可以让 Paseo 的 Codex 会话使用独立执行宿主，日常使用不必打开或由 Codex App 主进程维持桌面控制管道。官方安装文件、Node 运行时、SDK、登录状态及 Chrome 扩展仍是前提；Paseo 不复制专有实现、不下载专有插件，也不启动隐藏的 Codex App。
 - Computer Use 按需使用官方配套 Node 加载 SDK 并启动原生组件，数据目录、授权请求和物理 Escape 停止机制保持原样。宿主及其普通依赖构建为自包含文件，桌面安装包显式解包到磁盘；外部 Node 不读取 ASAR 虚拟路径，打包时和启动前均检查宿主文件，缺失则明确失败。
-- Codex 或插件更新后，Paseo 从会话实际使用的启动命令重新解析 npm 原生 CLI，从 Chrome 插件的 `latest` 目录解析浏览器服务，并按官方运行时清单选择当前完整的 `cua_node` 目录。Windows 商店版使用当前用户注册的 Codex 安装包；两个 MCP 服务共享同一次安装位置查询，Node、REPL、模块、受信任代码路径及指向旧安装包的 CLI 一起重定向，不改写全局配置。目录式运行时不沿用 App 配置中已删除的哈希目录。统一桌面工具配置按 Codex 本地插件目录登记的已安装版本读取，不按缓存文件夹的新旧猜测版本；目录查询仅限本地，不刷新远程市场，未安装、版本无效或配置缺失时明确报错并释放已启动的宿主。Chrome Native Messaging Host 由官方插件安装器幂等注册或刷新，同一路径组合在守护进程生命周期内只准备一次。Chrome 仍沿用官方扩展及原生宿主连接，不提供依赖 Codex App 的内置浏览器。
+- Codex 或插件更新后，Paseo 从会话实际使用的启动命令重新解析 npm 原生 CLI，兼容旧版单目录 `chrome/latest` 与新版 `browser` / `chrome` 拆分插件布局（分别解析 `browser-service.mjs` 与 `installManifest.mjs`），并按官方运行时清单选择当前完整的 `cua_node` 目录。Windows 商店版使用当前用户注册的 Codex 安装包；两个 MCP 服务共享同一次安装位置查询，Node、REPL、模块、受信任代码路径及指向旧安装包的 CLI 一起重定向，不改写全局配置。目录式运行时不沿用 App 配置中已删除的哈希目录。统一桌面工具配置按 Codex 本地插件目录登记的已安装版本读取，不按缓存文件夹的新旧猜测版本；当新版 `unified-computer-use` 中的 `cua_repl` 为无 `env` 的禁用占位时自动跳过重复注册，仅托管 `node_repl`；目录查询仅限本地，不刷新远程市场，未安装、版本无效或配置缺失时明确报错并释放已启动的宿主。Chrome Native Messaging Host 由官方插件安装器幂等注册或刷新，同一路径组合在守护进程生命周期内只准备一次。Chrome 仍沿用官方扩展及原生宿主连接，不提供依赖 Codex App 的内置浏览器。
 - 后端发现和普通脚本成功不代表浏览器认证成功；实际连接仍依赖当前 Codex 数据目录中的有效 ChatGPT 登录及其策略服务网络。Paseo 为桌面工具生成独立认证启动器，只让 Computer Use 和 Chrome 的内部认证进程临时使用官方 `openai` 服务商读取已有账号令牌，正文会话继续使用用户选择的中转或自定义服务商。桌面工具优先继承显式代理环境；没有显式代理时自动读取 Windows 当前用户启用的系统代理，避免 Paseo 能运行中转模型但官方工具无法访问 ChatGPT。启动器随实际原生 CLI 路径更新，不修改全局 `config.toml`，不复制凭据，也不把中转 API Key 当作账号登录态。
 - 配置覆盖仅作用于当前 Codex 运行实例；保留原有工具限制，并根据实际启用的 Computer Use 与 Chrome 插件生成统一工具界面，即使官方模板只声明浏览器也不会漏掉原生应用控制。不改写用户全局配置、官方插件缓存或权限。用户明确覆盖相关 MCP/插件、禁用服务，以及非 Windows 或非 App 管道型配置时，不自动接管。
 - 回合完成和中断时主动调用官方工具清理接口，按会话与回合关闭原生组件；关闭、初始化失败和异常退出时释放其拥有的运行时。共享管道通过引用计数回收，旧回合、旧连接和另一会话的清理不会误停当前回合；组件启动期间取消操作也不会在启动完成后继续执行。
@@ -821,7 +821,7 @@
 - Host 设置侧栏新增独立的“多智能体编排”页面（`/settings/hosts/:serverId/orchestration`），用于创建、编辑、复制、拖拽排序和删除可复用的多智能体编排组合（持久化于守护进程配置 `orchestrationPresets`，能力位 `server_info.features.orchestrationPresets`），并提供“Agy 主控 + Codex 实施”“Claude 架构 + Codex 隔离开发”快捷模板。每套编排包含全局协作规范、1 个主 Agent（协调总控）配置与至少 1 个辅 Agent 角色配置（角色名称、唯一角色 ID、提供方、可选模型/权限模式/思考强度/Codex 服务商注入、默认工作区隔离策略 `shared` 或 `worktree`，以及各自定位提示词）。
 - 新建会话草稿与新建工作区在模型菜单底栏（移动端在模型面板内）提供低打扰的编排切换入口，不占用对话输入栏水平空间：选择任意编排时自动将主 Agent 的提供方、模型、权限模式、思考强度、Codex 服务商注入与功能项回填到草稿；若用户随后手动切换为与编排主 Agent 不一致的提供方，自动取消该编排选中并提示。会话启动时主 Agent 自动注入全局协作规范、主定位提示词与辅 Agent 阵容清单。
 - 已打开的根智能体会话同样通过模型菜单底栏（移动端在模型面板内）随时热切换编排或退出到“不使用编排”（RPC `agent.orchestration_preset.apply.request` / `.response`）：已有会话严格校验主 Agent 提供方匹配，不匹配的编排在菜单中置灰禁用并提示“需新建 `<Provider>` 会话”，服务端同样拒绝不匹配切换；切换或退出成功后立即向主 Agent 发送一条可见的系统同步消息以确认新角色与新阵容。
-- 辅 Agent 派发与提示词自动注入：Paseo MCP 新增只读工具 `get_active_orchestration` 并在 `create_agent` 中支持 `orchestrationRole`（按角色 ID、角色名称或主会话未传角色时的唯一提供方自动匹配），自动套用角色配置并注入全局规范与角色定位提示词（支持原生 `systemPrompt` 及无原生系统提示词提供方的 `initialPrompt` 回退）；当角色默认策略为 `worktree` 且调用方未显式传入 `workspaceId` 时自动创建受管 Git worktree 工作区（显式 `workspaceId` 优先）。派发出的辅 Agent 自动携带 `paseo.orchestrationPresetId` / `paseo.orchestrationRoleId` / `paseo.orchestrationRoleName` 标签，在父会话子智能体轨道中直接展示角色徽章。
+- 辅 Agent 派发、提示词自动注入与按角色复用：Paseo MCP 的只读工具 `get_active_orchestration` 返回 `{ preset, workers }`，除编排配置外一并按 `updatedAt` 降序列出当前主会话名下同编排各角色已有的未归档子智能体（含已冷释放可恢复会话，排除归档与内部任务）；`create_agent` 支持 `orchestrationRole`（按角色 ID、角色名称或主会话未传角色时的唯一提供方自动匹配），自动套用角色配置并注入全局规范与角色定位提示词（支持原生 `systemPrompt` 及无原生系统提示词提供方的 `initialPrompt` 回退），当角色默认策略为 `worktree` 且未显式传入 `workspaceId` 时自动创建受管 Git worktree 工作区（显式 `workspaceId` 优先）；`send_agent_prompt` 支持省略 `agentId` 并传入 `orchestrationRole`（按角色 ID 或名称自动路由到当前主会话下该角色最近一个未归档且空闲/可冷恢复的子智能体，通过 `requireIdle` 保护不抢占运行中任务也不复活已归档会话；若该角色全部忙碌或尚未创建则给出明确引导），主智能体编排提示词与工具说明同步引导“首次 `create_agent` 创建、后续任务优先 `send_agent_prompt(orchestrationRole)` 复用以保留上下文与缓存，仅并行或隔离全新上下文时再新建”。派发出的辅 Agent 自动携带 `paseo.orchestrationPresetId` / `paseo.orchestrationRoleId` / `paseo.orchestrationRoleName` 标签，在父会话子智能体轨道中直接展示角色徽章。
 
 主要涉及：
 
@@ -830,8 +830,10 @@
 - `packages/client/src/daemon-client.ts`
 - `packages/server/src/server/agent/orchestration-presets.ts`
 - `packages/server/src/server/agent/agent-manager.ts`
+- `packages/server/src/server/agent/agent-prompt.ts`
 - `packages/server/src/server/agent/create-agent/create.ts`
 - `packages/server/src/server/agent/tools/paseo-tools.ts`
+- `skills/paseo/SKILL.md`
 - `packages/server/src/server/session.ts`
 - `packages/server/src/server/daemon-config-store.ts`
 - `packages/app/src/orchestration-presets/`

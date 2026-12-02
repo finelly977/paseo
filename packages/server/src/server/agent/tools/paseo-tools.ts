@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { slugify } from "@getpaseo/protocol/branch-slug";
 import {
   OrchestrationPresetSchema,
+  type OrchestrationPreset,
   type OrchestrationWorkerRole,
 } from "@getpaseo/protocol/messages";
 import {
@@ -34,7 +36,7 @@ import {
 } from "../agent-projections.js";
 import { curateAgentActivity } from "../activity-curator.js";
 import { selectItemsByProjectedLimit } from "../timeline-projection.js";
-import type { AgentStorage } from "../agent-storage.js";
+import type { AgentStorage, StoredAgentRecord } from "../agent-storage.js";
 import { ensureAgentLoaded } from "../agent-loading.js";
 import { isStoredAgentProviderAvailable } from "../../persistence-hooks.js";
 import {
@@ -205,6 +207,40 @@ const WorkspaceAutomationSummarySchema = z.object({
   kind: z.enum(["directory", "local_checkout", "worktree"]),
   title: z.string().nullable(),
 });
+
+const OrchestrationActiveWorkerSchema = z.object({
+  roleId: z.string(),
+  roleName: z.string(),
+  agentId: z.string(),
+  sessionId: z.string().optional(),
+  status: AgentStatusEnum,
+  workspaceId: z.string().optional(),
+  cwd: z.string(),
+  title: z.string().nullable(),
+  updatedAt: z.string(),
+});
+type OrchestrationActiveWorker = z.infer<typeof OrchestrationActiveWorkerSchema>;
+
+function toOrchestrationActiveWorker(
+  agent: ManagedAgent | StoredAgentRecord,
+  role: OrchestrationWorkerRole,
+  storedTitle: string | null | undefined,
+): OrchestrationActiveWorker {
+  const live = "lifecycle" in agent;
+  const sessionId = agent.persistence?.sessionId?.trim() || agent.runtimeInfo?.sessionId?.trim();
+  const workspaceId = agent.workspaceId?.trim();
+  return {
+    roleId: role.id,
+    roleName: role.name,
+    agentId: agent.id,
+    ...(sessionId ? { sessionId } : {}),
+    status: live ? agent.lifecycle : agent.lastStatus,
+    ...(workspaceId ? { workspaceId } : {}),
+    cwd: agent.cwd,
+    title: storedTitle ?? (live ? agent.config.title : null) ?? null,
+    updatedAt: live ? agent.updatedAt.toISOString() : agent.updatedAt,
+  };
+}
 
 function toWorkspaceAutomationSummary(workspace: PersistedWorkspaceRecord) {
   return {
@@ -1171,7 +1207,15 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
       "Agent identifier: accepts a Paseo agentId, unique shortId/prefix, or provider native sessionId/threadId (for example a Codex session UUID).",
     );
   const commonSendAgentPromptInputSchema = {
-    agentId: AgentIdentifierInputSchema,
+    agentId: AgentIdentifierInputSchema.optional(),
+    orchestrationRole: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe(
+        "仅限智能体会话。省略 agentId 时，按当前编排角色 ID 或名称复用当前主会话下最近一个未归档、空闲或可冷恢复的子智能体。",
+      ),
     prompt: z.string(),
     sessionMode: z.string().optional().describe("Optional mode to set before running the prompt."),
   };
@@ -1475,16 +1519,56 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
     return id ? agentManager.requireOrchestrationPreset(id) : null;
   }
 
+  async function listOrchestrationWorkers(
+    preset: OrchestrationPreset | null,
+  ): Promise<OrchestrationActiveWorker[]> {
+    if (!callerAgentId || !preset) return [];
+    const stored = await agentStorage.list();
+    const storedById = new Map(stored.map((agent) => [agent.id, agent]));
+    const live = agentManager.listAgents();
+    const liveIds = new Set(live.map((agent) => agent.id));
+    const roles = new Map(preset.workers.map((role) => [role.id, role]));
+    const workers: OrchestrationActiveWorker[] = [];
+    for (const agent of [...live, ...stored.filter((record) => !liveIds.has(record.id))]) {
+      const record = storedById.get(agent.id);
+      if (agent.internal || record?.internal || record?.archivedAt != null) continue;
+      if (agent.labels[PARENT_AGENT_ID_LABEL] !== callerAgentId) continue;
+      const presetId =
+        agent.config?.orchestrationPresetId ?? agent.labels["paseo.orchestrationPresetId"];
+      if (presetId !== preset.id) continue;
+      const roleId = agent.config?.orchestrationRoleId ?? agent.labels["paseo.orchestrationRoleId"];
+      const role = roles.get(roleId);
+      if (role) workers.push(toOrchestrationActiveWorker(agent, role, record?.title));
+    }
+    const isOnline = (worker: OrchestrationActiveWorker) =>
+      liveIds.has(worker.agentId) && worker.status !== "closed";
+    return workers.sort(
+      (a, b) =>
+        Date.parse(b.updatedAt) - Date.parse(a.updatedAt) ||
+        Number(isOnline(b)) - Number(isOnline(a)),
+    );
+  }
+
   registerTool(
     "get_active_orchestration",
     {
       annotations: { readOnlyHint: true },
       title: "查询当前编排",
-      description: "查询当前智能体的编排、角色与工作区策略。",
+      description:
+        "查询当前编排配置及当前主会话名下各角色已有的子智能体（workers），包括可冷恢复的会话。可按角色继续派发任务。",
       inputSchema: {},
-      outputSchema: { preset: OrchestrationPresetSchema.nullable() },
+      outputSchema: {
+        preset: OrchestrationPresetSchema.nullable(),
+        workers: z.array(OrchestrationActiveWorkerSchema),
+      },
     },
-    async () => ({ content: [], structuredContent: { preset: currentOrchestration() } }),
+    async () => {
+      const preset = currentOrchestration();
+      return {
+        content: [],
+        structuredContent: { preset, workers: await listOrchestrationWorkers(preset) },
+      };
+    },
   );
 
   registerTool(
@@ -1492,7 +1576,7 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
     {
       title: "Create agent",
       description:
-        "Create an agent. Agent-scoped creation defaults to your workspace and creates your subagent (omit workspaceId to stay in your current workspace). Top-level creation without workspaceId creates a new local workspace. Pass orchestrationRole to use a configured worker (including its default workspace strategy), or pass provider/model (for example codex/gpt-5.4) or a saved profile, plus an initial prompt. The server validates provider availability, model, modeId, and thinkingOptionId upfront and returns effective runtime settings (model, thinkingOptionId, effectiveThinkingOptionId, currentModeId, features). Only call list_providers/list_models/inspect_provider if you don't know which target to use or need to diagnose an error.",
+        "首次派发编排角色或需要并行、隔离上下文时，用 orchestrationRole 创建子智能体并应用角色的工作区策略。后续任务优先用 send_agent_prompt(orchestrationRole) 复用已有子智能体。也可指定 provider/model（如 codex/gpt-5.4）或已保存的 profile，并提供初始任务。智能体调用默认继承其工作区；顶层调用未指定 workspaceId 时新建本地工作区。创建时校验提供方、模型、模式及思考选项，并返回实际运行设置。仅当目标不明确或排查错误时才需查询提供方或模型。",
       inputSchema: createAgentInputSchema,
       outputSchema: {
         agentId: z.string(),
@@ -2343,16 +2427,47 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
     return query;
   }
 
+  async function resolvePromptTarget(
+    agentId?: string,
+    orchestrationRole?: string,
+  ): Promise<{ agentId: string; orchestrationRoleId?: string }> {
+    if (agentId !== undefined) {
+      if (orchestrationRole !== undefined)
+        throw new Error("不能同时提供 agentId 和 orchestrationRole，请只传其一");
+      return { agentId: await resolveMcpAgentId(agentId) };
+    }
+    if (orchestrationRole === undefined) throw new Error("必须提供 agentId 或 orchestrationRole");
+    if (!callerAgentId) throw new Error("只有智能体会话可以使用 orchestrationRole");
+    const preset = currentOrchestration();
+    const role = resolveOrchestrationWorker(preset, orchestrationRole);
+    const candidates = (await listOrchestrationWorkers(preset)).filter(
+      (worker) => worker.roleId === role.id,
+    );
+    const roleLabel = `角色「${role.name}（${role.id}）」`;
+    const create = `create_agent(orchestrationRole: "${role.id}")`;
+    if (!candidates.length)
+      throw new Error(`尚未为${roleLabel}创建子智能体，请先调用 ${create} 创建。`);
+    const target = candidates.find(
+      (worker) => worker.status !== "running" && worker.status !== "initializing",
+    );
+    if (!target)
+      throw new Error(
+        `${roleLabel}的子智能体均在运行或初始化：${candidates.map((worker) => worker.agentId).join("、")}。请等待其完成；如需并行执行，请调用 ${create} 新建独立子智能体。`,
+      );
+    return { agentId: target.agentId, orchestrationRoleId: role.id };
+  }
+
   registerTool(
     "send_agent_prompt",
     {
       title: "Send agent prompt",
       description:
-        "Send a task to an existing agent (accepts Paseo agentId, unique shortId/prefix, or provider native sessionId such as a Codex thread/session UUID). Agent-scoped callers run in background by default; top-level callers wait by default.",
+        "向已有智能体发送任务。同一编排角色的后续任务优先用 orchestrationRole 按角色 ID 或名称复用子智能体，保留上下文与缓存。也可用 agentId 指定 Paseo ID、唯一短 ID / 前缀或提供方原生 sessionId / threadId。智能体调用默认后台运行，顶层调用默认等待完成。",
       inputSchema: sendAgentPromptInputSchema,
       outputSchema: {
         success: z.boolean(),
         agentId: z.string(),
+        orchestrationRoleId: z.string().optional(),
         status: AgentStatusEnum,
         lastMessage: z.string().nullable().optional(),
         permission: AgentPermissionRequestPayloadSchema.nullable().optional(),
@@ -2361,18 +2476,21 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
     },
     async ({
       agentId,
+      orchestrationRole,
       prompt,
       sessionMode,
       background = Boolean(callerAgentId),
       notifyOnFinish = Boolean(callerAgentId),
     }) => {
-      const resolvedAgentId = await resolveMcpAgentId(agentId);
+      const target = await resolvePromptTarget(agentId, orchestrationRole);
+      const resolvedAgentId = target.agentId;
       const shouldNotifyOnFinish = Boolean(callerAgentId && notifyOnFinish && background);
 
       await sendPromptToAgent({
         agentManager,
         agentStorage,
         agentId: resolvedAgentId,
+        requireIdle: target.orchestrationRoleId !== undefined,
         prompt,
         sessionMode,
         logger: childLogger,
@@ -2397,7 +2515,7 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
 
         const responseData = {
           success: true,
-          agentId: resolvedAgentId,
+          ...target,
           status: outcome.status,
           lastMessage: outcome.lastMessage,
           permission: sanitizePermissionRequest(outcome.permission),
@@ -2418,7 +2536,7 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
 
       const responseData = {
         success: true,
-        agentId: resolvedAgentId,
+        ...target,
         status: currentSnapshot?.lifecycle ?? "idle",
         lastMessage: null,
         permission: null,

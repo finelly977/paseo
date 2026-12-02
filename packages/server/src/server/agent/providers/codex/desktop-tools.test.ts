@@ -826,4 +826,86 @@ describe("Codex 独立桌面工具配置", () => {
     ]);
     expect(f.endedTurns).toEqual([{ sessionId: "thread", turnId: "turn" }]);
   });
+
+  test("兼容新版拆分布局：browser 插件提供 browser-service.mjs，chrome 插件提供 installManifest.mjs，且忽略禁用的无 env cua_repl 占位", async () => {
+    const f = await fixture("26.1120.50957");
+    // 移除 chrome/latest 里的旧版 browser-service.mjs，并放一个陈旧版本在 chrome/26.900.1 中验证不会误选旧版。
+    await rm(f.browserServicePath, { force: true });
+    const staleChromeBrowserService = path.join(
+      f.home,
+      "plugins/cache/openai-bundled/chrome/26.900.1/scripts/browser-service.mjs",
+    );
+    const oldBrowserService = path.join(
+      f.home,
+      "plugins/cache/openai-bundled/browser/26.1117.41037/scripts/browser-service.mjs",
+    );
+    const currentBrowserService = path.join(
+      f.home,
+      "plugins/cache/openai-bundled/browser/26.1120.50957/scripts/browser-service.mjs",
+    );
+    const unifiedPlaceholderPath = path.join(
+      f.home,
+      "plugins/cache/openai-bundled/unified-computer-use/26.1120.50957/.mcp.json",
+    );
+    for (const file of [staleChromeBrowserService, oldBrowserService, currentBrowserService]) {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, "");
+    }
+    await mkdir(path.dirname(unifiedPlaceholderPath), { recursive: true });
+    await writeFile(
+      unifiedPlaceholderPath,
+      JSON.stringify({
+        mcpServers: {
+          cua_repl: {
+            command: "node",
+            args: [],
+            enabled: false,
+            enabled_tools: ["js", "js_reset", "turn_ended"],
+          },
+        },
+      }),
+    );
+
+    const tools = await f.acquire();
+    expect(tools.config["mcp_servers.node_repl.env"]).toMatchObject({
+      NODE_REPL_TRUSTED_SERVICES: JSON.stringify({
+        browser: currentBrowserService,
+        sky: "@oai/sky/service",
+      }),
+    });
+    expect(
+      tools.config["plugins.unified-computer-use@openai-bundled.mcp_servers.cua_repl.enabled"],
+    ).toBe(false);
+    expect(tools.config).not.toHaveProperty("mcp_servers.cua_repl");
+    expect(f.nativeHostInstalls).toHaveLength(1);
+    expect(f.nativeHostInstalls[0]?.installScriptPath).toBe(f.installScriptPath);
+
+    tools.handleNotification("turn/started", { threadId: "thread-split", turn: { id: "turn-1" } });
+    tools.handleNotification("turn/completed", {
+      threadId: "thread-split",
+      turn: { id: "turn-1", status: "completed" },
+    });
+    await tools.dispose();
+    expect(
+      f.requests.filter((request) => request.method === "mcpServer/tool/call").map((r) => r.params),
+    ).toEqual([
+      {
+        threadId: "thread-split",
+        server: "node_repl",
+        tool: "turn_ended",
+        arguments: {
+          hook_event_name: "Stop",
+          session_id: "thread-split",
+          turn_id: "turn-1",
+        },
+      },
+    ]);
+  });
+
+  test("缺少 browser-service.mjs 时明确提示未找到 Codex Chrome 插件运行时", async () => {
+    const f = await fixture();
+    await rm(f.browserServicePath, { force: true });
+    await expect(f.acquire()).rejects.toThrow("未找到 Codex Chrome 插件运行时");
+    expect(f.starts).toHaveLength(0);
+  });
 });

@@ -53,6 +53,14 @@ const StdioSchema = z
     enabled: z.boolean().optional(),
   })
   .passthrough();
+const UnifiedPluginStdioSchema = z
+  .object({
+    command: z.string().min(1),
+    args: z.array(z.string()).optional(),
+    env: z.record(z.string(), z.string()).optional(),
+    enabled: z.boolean().optional(),
+  })
+  .passthrough();
 const ServicesSchema = z.record(z.string(), z.string());
 const CuaNodeRuntimeManifestSchema = z.object({
   platform: z.literal("windows"),
@@ -569,7 +577,7 @@ interface ChromePluginRuntime {
 async function readUnifiedDesktopPlugin(
   client: Pick<CodexAppServerClient, "request">,
   codexHome: string,
-): Promise<z.infer<typeof StdioSchema>> {
+): Promise<z.infer<typeof StdioSchema> | null> {
   // App 写入的环境版本可能落后于已更新的插件，只信任 Codex 本地目录登记的版本。
   const catalog = DesktopPluginCatalogSchema.parse(
     await client.request(
@@ -609,28 +617,52 @@ async function readUnifiedDesktopPlugin(
     );
   }
   const plugin = z
-    .object({ mcpServers: z.object({ cua_repl: StdioSchema }) })
+    .object({ mcpServers: z.object({ cua_repl: UnifiedPluginStdioSchema }) })
     .parse(JSON.parse(raw));
-  return plugin.mcpServers.cua_repl;
+  const cuaServer = plugin.mcpServers.cua_repl;
+  // 新版 Codex App 将桌面工具收归 node_repl，unified-computer-use 的 cua_repl 仅保留无 env 的禁用占位。
+  if (cuaServer.enabled === false && cuaServer.env === undefined) {
+    return null;
+  }
+  return StdioSchema.parse(cuaServer);
 }
 
-async function resolveChromePluginRuntime(codexHome: string): Promise<ChromePluginRuntime> {
-  const root = path.join(codexHome, "plugins", "cache", "openai-bundled", "chrome");
+async function pluginCacheDirectories(codexHome: string, pluginName: string): Promise<string[]> {
+  const root = path.join(codexHome, "plugins", "cache", "openai-bundled", pluginName);
   const candidates = [path.join(root, "latest")];
   try {
     const versions = (await readdir(root, { withFileTypes: true }))
-      .filter((entry) => entry.isDirectory() && entry.name !== "latest")
+      .filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && entry.name !== "latest")
       .map((entry) => entry.name)
       .sort((left, right) => right.localeCompare(left, undefined, { numeric: true }));
     candidates.push(...versions.map((version) => path.join(root, version)));
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
   }
-  for (const directory of candidates) {
-    const browserServicePath = path.join(directory, "scripts", "browser-service.mjs");
-    const installScriptPath = path.join(directory, "scripts", "installManifest.mjs");
-    if ((await firstAccessibleFile([browserServicePath])) === null) continue;
-    if ((await firstAccessibleFile([installScriptPath])) === null) continue;
+  return candidates;
+}
+
+async function resolveChromePluginRuntime(codexHome: string): Promise<ChromePluginRuntime> {
+  // 新版 Codex App 将 browser-service.mjs 拆分到 browser 插件，而 installManifest.mjs 留在 chrome 插件；
+  // 兼容旧版合并在 chrome/latest 内的布局：优先检查 chrome/latest，再查 browser 插件，最后回退 chrome 版本目录。
+  const [chromeDirs, browserDirs] = await Promise.all([
+    pluginCacheDirectories(codexHome, "chrome"),
+    pluginCacheDirectories(codexHome, "browser"),
+  ]);
+  const [chromeLatest, ...chromeVersions] = chromeDirs;
+  const browserServiceCandidates = [
+    ...(chromeLatest ? [path.join(chromeLatest, "scripts", "browser-service.mjs")] : []),
+    ...browserDirs.map((directory) => path.join(directory, "scripts", "browser-service.mjs")),
+    ...chromeVersions.map((directory) => path.join(directory, "scripts", "browser-service.mjs")),
+  ];
+  const installScriptCandidates = [...chromeDirs, ...browserDirs].map((directory) =>
+    path.join(directory, "scripts", "installManifest.mjs"),
+  );
+  const [browserServicePath, installScriptPath] = await Promise.all([
+    firstAccessibleFile(browserServiceCandidates),
+    firstAccessibleFile(installScriptCandidates),
+  ]);
+  if (browserServicePath !== null && installScriptPath !== null) {
     return { browserServicePath, installScriptPath };
   }
   throw new Error("未找到 Codex Chrome 插件运行时，请先安装并启用官方 Chrome 插件");
@@ -994,38 +1026,43 @@ export async function acquireCodexDesktopTools(
         options.client,
         requiredEnv(source.env, "CODEX_HOME"),
       );
-      const cua = await resolveCurrentCuaNodeRuntime(
-        cuaServer,
-        options.platform,
-        resolveStoreInstallLocation,
-      );
-      const configuredSurfaces = configuredDesktopSurfaces(cua.env);
-      const surfaces = configuredSurfaces.filter(
-        (surface) => (surface === "computer" && computer) || (surface === "browser" && chrome),
-      );
-      if (chrome && !surfaces.includes("browser")) surfaces.push("browser");
-      if (computer && !surfaces.includes("computer")) surfaces.push("computer");
-      const cuaSource = replaceBrowserService(
-        copyProxyEnvironment({ ...cua.env, CODEX_CLI_PATH: source.env.CODEX_CLI_PATH }, source.env),
-        prepared.browserServicePath,
-      );
-      const cuaEnv = runtimeEnv({
-        source: cuaSource,
-        computer: surfaces.includes("computer"),
-        chrome: surfaces.includes("browser"),
-        pipePath,
-      });
       config["plugins.unified-computer-use@openai-bundled.mcp_servers.cua_repl.enabled"] = false;
-      const enabled = cua.enabled !== false && surfaces.length > 0;
-      config["mcp_servers.cua_repl"] = {
-        ...cua,
-        enabled,
-        env: {
-          ...cuaEnv,
-          CUA_REPL_ENABLED_SURFACES: surfaces.join(","),
-        },
-      };
-      if (enabled) servers.push("cua_repl");
+      if (cuaServer !== null) {
+        const cua = await resolveCurrentCuaNodeRuntime(
+          cuaServer,
+          options.platform,
+          resolveStoreInstallLocation,
+        );
+        const configuredSurfaces = configuredDesktopSurfaces(cua.env);
+        const surfaces = configuredSurfaces.filter(
+          (surface) => (surface === "computer" && computer) || (surface === "browser" && chrome),
+        );
+        if (chrome && !surfaces.includes("browser")) surfaces.push("browser");
+        if (computer && !surfaces.includes("computer")) surfaces.push("computer");
+        const cuaSource = replaceBrowserService(
+          copyProxyEnvironment(
+            { ...cua.env, CODEX_CLI_PATH: source.env.CODEX_CLI_PATH },
+            source.env,
+          ),
+          prepared.browserServicePath,
+        );
+        const cuaEnv = runtimeEnv({
+          source: cuaSource,
+          computer: surfaces.includes("computer"),
+          chrome: surfaces.includes("browser"),
+          pipePath,
+        });
+        const enabled = cua.enabled !== false && surfaces.length > 0;
+        config["mcp_servers.cua_repl"] = {
+          ...cua,
+          enabled,
+          env: {
+            ...cuaEnv,
+            CUA_REPL_ENABLED_SURFACES: surfaces.join(","),
+          },
+        };
+        if (enabled) servers.push("cua_repl");
+      }
     }
     const activeTurns = new Map<string, string>();
     const cleanups = new Set<Promise<void>>();

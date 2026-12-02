@@ -3762,7 +3762,10 @@ test("编排定位只注入主会话启动配置；切换校验提供方、更�
     "agy/gemini",
     "worktree",
     "查找缺陷",
-    "orchestrationRole",
+    'create_agent(orchestrationRole: "<roleId>")',
+    'send_agent_prompt(orchestrationRole: "<roleId>", prompt: "...")',
+    "get_active_orchestration",
+    "workers",
   ])
     expect(client.createdConfigs[0].systemPrompt).toContain(marker);
   expect(client.createdConfigs[0].daemonAppendSystemPrompt).toBe("主机说明");

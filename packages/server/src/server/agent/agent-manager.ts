@@ -2008,6 +2008,7 @@ export class AgentManager {
     const preservedLastUsage = existing.lastUsage;
     const preservedLastError = existing.lastError;
     const preservedAttention = existing.attention;
+    this.syncSessionPersistence(existing);
     const handle = existing.persistence;
     const provider = handle?.provider ?? existing.provider;
     const client = this.requireClient(provider);
@@ -3153,13 +3154,12 @@ export class AgentManager {
       nextLifecycle = "idle";
     }
     mutableAgent.lifecycle = nextLifecycle;
-    const persistenceHandle =
-      mutableAgent.session.describePersistence() ??
-      (mutableAgent.runtimeInfo?.sessionId
-        ? { provider: mutableAgent.provider, sessionId: mutableAgent.runtimeInfo.sessionId }
-        : null);
-    if (persistenceHandle) {
-      mutableAgent.persistence = attachPersistenceCwd(persistenceHandle, mutableAgent.cwd);
+    this.syncSessionPersistence(mutableAgent);
+    if (!mutableAgent.persistence && mutableAgent.runtimeInfo?.sessionId) {
+      mutableAgent.persistence = attachPersistenceCwd(
+        { provider: mutableAgent.provider, sessionId: mutableAgent.runtimeInfo.sessionId },
+        mutableAgent.cwd,
+      );
     }
     this.logger.trace(
       {
@@ -3807,6 +3807,9 @@ export class AgentManager {
         "agent.rewind.start",
       );
       await invokeRewindCapability(agent.session, { messageId: providerMessageId, mode });
+      // 撤回锁会暂存 thread_started，不能靠该事件保存替换后的原生会话。
+      const persistenceChanged = this.syncSessionPersistence(agent);
+      await this.refreshRuntimeInfo(agent, { emit: false });
       if (mode !== "files") {
         await this.hydrateTimelineFromProvider(agentId, {
           force: true,
@@ -3818,8 +3821,9 @@ export class AgentManager {
           agentId,
           epoch: this.timelineStore.getEpoch(agentId),
         });
+      } else if (persistenceChanged) {
+        this.emitState(agent);
       }
-      await this.refreshRuntimeInfo(agent);
       await this.persistSnapshot(agent);
       this.logger.info(
         { agentId, provider: agent.provider, messageId, mode },
@@ -4347,6 +4351,7 @@ export class AgentManager {
     agent: LiveManagedAgent,
     cancelReason: string,
   ): ManagedAgentClosed {
+    if (agent.session != null) this.syncSessionPersistence(agent);
     this.progressiveHistoryLoads.delete(agent.id);
     this.historyPreviewRebases.delete(agent.id);
     this.agentStreamCoalescer.flushAndDiscard(agent.id);
@@ -4600,6 +4605,13 @@ export class AgentManager {
 
     this.syncFeaturesFromSession(agent);
     await this.refreshRuntimeInfo(agent, options);
+  }
+
+  private syncSessionPersistence(agent: ActiveManagedAgent): boolean {
+    const handle = attachPersistenceCwd(agent.session.describePersistence(), agent.cwd);
+    if (handle === null || isDeepStrictEqual(handle, agent.persistence)) return false;
+    agent.persistence = handle;
+    return true;
   }
 
   private async refreshRuntimeInfo(
@@ -5180,14 +5192,7 @@ export class AgentManager {
   }
 
   private onStreamThreadStarted(agent: ActiveManagedAgent): void {
-    const previousSessionId = agent.persistence?.sessionId ?? null;
-    const handle = agent.session.describePersistence();
-    if (handle) {
-      agent.persistence = attachPersistenceCwd(handle, agent.cwd);
-      if (agent.persistence?.sessionId !== previousSessionId) {
-        this.emitState(agent);
-      }
-    }
+    if (this.syncSessionPersistence(agent)) this.emitState(agent);
     void this.refreshRuntimeInfo(agent);
   }
 
@@ -5200,20 +5205,22 @@ export class AgentManager {
   }): Promise<void> {
     const { agent, event, options, flags } = params;
 
-    if (event.item.type === "user_message" && isSystemInjectedEnvelope(event.item.text)) {
-      flags.shouldDispatchEvent = false;
-      flags.shouldNotifyWaiters = false;
-      return;
-    }
-
-    if (
-      event.item.type === "user_message" &&
-      event.item.clientMessageId &&
-      this.reconcileSubmittedPromptEcho(agent, event.item, event.turnId)
-    ) {
-      flags.shouldDispatchEvent = false;
-      flags.shouldNotifyWaiters = false;
-      return;
+    if (event.item.type === "user_message") {
+      if (isSystemInjectedEnvelope(event.item.text)) {
+        flags.shouldDispatchEvent = false;
+        flags.shouldNotifyWaiters = false;
+        return;
+      }
+      const persistenceChanged = !options?.fromHistory && this.syncSessionPersistence(agent);
+      if (
+        event.item.clientMessageId &&
+        this.reconcileSubmittedPromptEcho(agent, event.item, event.turnId)
+      ) {
+        if (persistenceChanged) this.emitState(agent);
+        flags.shouldDispatchEvent = false;
+        flags.shouldNotifyWaiters = false;
+        return;
+      }
     }
     if (options?.fromHistory) {
       this.recordTimeline(
@@ -5262,14 +5269,11 @@ export class AgentManager {
     // data accumulated during streaming isn't lost when the provider omits
     // it from the completion event.
     agent.lastError = undefined;
-    if (
-      !isForegroundEvent &&
-      !agent.activeForegroundTurnId &&
-      agent.lifecycle !== "idle" &&
-      !agent.pendingReplacement
-    ) {
-      (agent as ActiveManagedAgent).lifecycle = "idle";
-      this.emitState(agent);
+    if (!isForegroundEvent && !agent.activeForegroundTurnId) {
+      const persistenceChanged = this.syncSessionPersistence(agent);
+      const previousLifecycle = agent.lifecycle;
+      if (!agent.pendingReplacement) agent.lifecycle = "idle";
+      if (agent.lifecycle !== previousLifecycle || persistenceChanged) this.emitState(agent);
     }
     void this.refreshRuntimeInfo(agent);
   }
@@ -5311,6 +5315,7 @@ export class AgentManager {
     );
     this.resolvePendingPermissionsForAgent(agent, event.provider, options, "Turn failed");
     if (!isForegroundEvent && !agent.activeForegroundTurnId) {
+      this.syncSessionPersistence(agent);
       this.emitState(agent);
     }
   }
@@ -5347,6 +5352,7 @@ export class AgentManager {
     agent.lastError = undefined;
     this.resolvePendingPermissionsForAgent(agent, event.provider, options, "Interrupted");
     if (!isForegroundEvent && !agent.activeForegroundTurnId) {
+      this.syncSessionPersistence(agent);
       this.emitState(agent);
     }
   }

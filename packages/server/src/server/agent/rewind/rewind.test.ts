@@ -2,12 +2,22 @@ import { describe, expect, test } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  AgentSideConnection,
+  ClientSideConnection,
+  PROTOCOL_VERSION,
+  ndJsonStream,
+} from "@agentclientprotocol/sdk";
 
 import { createTestLogger } from "../../../test-utils/test-logger.js";
+import { ensureAgentLoaded } from "../agent-loading.js";
 import { AgentManager } from "../agent-manager.js";
+import { AgentStorage } from "../agent-storage.js";
 import { FileAgentTimelineStore } from "../file-agent-timeline-store.js";
 import type { AgentClient, AgentSession, AgentSessionConfig } from "../agent-sdk-types.js";
 import type { AgentTimelineRow } from "../agent-timeline-store-types.js";
+import type { ACPAgentSessionOptions } from "../providers/acp-agent.js";
+import { AgyACPAgentClient, AgyACPAgentSession } from "../providers/agy-acp-agent.js";
 import type { RewindMode } from "./rewind.js";
 import { FakeRewindSession, REWIND_TEST_CAPABILITIES } from "./test-rewind-session.js";
 
@@ -55,6 +65,92 @@ class RewindHistoryGate {
   }
 }
 
+// 仅替代原生进程：旧会话会回放两轮历史，撤回创建的新会话没有原生消息。
+class RewindACPSession extends AgyACPAgentSession {
+  protected override async spawnProcess() {
+    const requests = new TransformStream<Uint8Array, Uint8Array>();
+    const responses = new TransformStream<Uint8Array, Uint8Array>();
+    const modes = { currentModeId: "default", availableModes: [{ id: "default", name: "默认" }] };
+    const peer = new AgentSideConnection(
+      () => ({
+        async initialize() {
+          return { protocolVersion: PROTOCOL_VERSION, agentCapabilities: { loadSession: true } };
+        },
+        async authenticate() {
+          return {};
+        },
+        async newSession() {
+          return { sessionId: "native-rewound", modes };
+        },
+        async loadSession({ sessionId }) {
+          if (sessionId === "native-original") {
+            for (const text of ["第一问", "第二问"]) {
+              await peer.sessionUpdate({
+                sessionId,
+                update: {
+                  sessionUpdate: "user_message_chunk",
+                  content: { type: "text", text },
+                },
+              });
+              await peer.sessionUpdate({
+                sessionId,
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: `答：${text}` },
+                },
+              });
+            }
+          } else if (sessionId !== "native-rewound") {
+            throw new Error(`未知的原生会话：${sessionId}`);
+          }
+          return { modes };
+        },
+        async cancel() {},
+        async prompt() {
+          throw new Error("撤回后不应发送新消息");
+        },
+      }),
+      ndJsonStream(responses.writable, requests.readable),
+    );
+    const connection = new ClientSideConnection(
+      () => this,
+      ndJsonStream(requests.writable, responses.readable),
+    );
+    return {
+      child: null,
+      connection,
+      initialize: await this.initializeSessionConnection(connection),
+    };
+  }
+}
+
+function openRewindTestManager(directory: string) {
+  class Client extends AgyACPAgentClient {
+    override async isAvailable() {
+      return true;
+    }
+    override async fetchCatalog() {
+      return { models: [], modes: [] };
+    }
+    protected override createSessionInstance(
+      config: AgentSessionConfig,
+      options: ACPAgentSessionOptions,
+    ) {
+      return new RewindACPSession(config, options);
+    }
+  }
+  const logger = createTestLogger();
+  const agentStorage = new AgentStorage(join(directory, "agents"), logger);
+  const durableTimelineStore = new FileAgentTimelineStore(join(directory, "agent-timelines"));
+  const agentManager = new AgentManager({
+    clients: { agy: new Client({ logger }) },
+    registry: agentStorage,
+    durableTimelineStore,
+    logger,
+  });
+  return { agentManager, agentStorage, durableTimelineStore, logger };
+}
+
 async function createRewindHarness(options: { historyGate?: RewindHistoryGate } = {}) {
   const session = new FakeRewindSession(options.historyGate?.wait.bind(options.historyGate));
   const manager = new AgentManager({
@@ -74,6 +170,74 @@ async function createRewindHarness(options: { historyGate?: RewindHistoryGate } 
 }
 
 describe("AgentManager rewind", () => {
+  test.each([
+    { target: "second", retained: 2 },
+    { target: "first", retained: 0 },
+  ])(
+    "agy 撤回到 $target 后立即重启，只恢复保留的 $retained 条消息",
+    async ({ target, retained }) => {
+      const directory = await mkdtemp(join(tmpdir(), "paseo-agy-rewind-"));
+      const first = openRewindTestManager(directory);
+      const id = "00000000-0000-4000-8000-000000000904";
+      let restarted: ReturnType<typeof openRewindTestManager> | undefined;
+      try {
+        await first.agentManager.resumeAgentFromPersistence(
+          {
+            provider: "agy",
+            sessionId: "native-original",
+            metadata: {
+              cwd: directory,
+              modeId: "default",
+              agyUserMessageIds: ["first", "second"],
+              rewoundTimelinePrefix: [],
+            },
+          },
+          undefined,
+          id,
+        );
+        await first.agentManager.hydrateTimelineFromProvider(id);
+        const original = first.agentManager.getTimeline(id);
+        expect(original).toMatchObject([
+          { type: "user_message", text: "第一问", messageId: "first" },
+          { type: "assistant_message", text: "答：第一问" },
+          { type: "user_message", text: "第二问", messageId: "second" },
+          { type: "assistant_message", text: "答：第二问" },
+        ]);
+        const prefix = original.slice(0, retained);
+        await first.agentManager.rewind(id, target, "conversation");
+
+        // 不关闭旧管理器，也不刷新写入队列：撤回返回时磁盘就必须可以独立恢复。
+        restarted = openRewindTestManager(directory);
+        const snapshot = await restarted.agentStorage.get(id);
+        const rows = await restarted.durableTimelineStore.getCommittedRows(id);
+        expect(rows.map((row) => row.item)).toEqual(prefix);
+        const restored = await ensureAgentLoaded(id, restarted);
+        expect(restarted.agentManager.getTimeline(id)).toEqual(prefix);
+        const expected = {
+          runtimeInfo: { sessionId: "native-rewound" },
+          persistence: {
+            provider: "agy",
+            sessionId: "native-rewound",
+            metadata: {
+              cwd: directory,
+              rewoundTimelinePrefix: prefix,
+              agyUserMessageIds: [],
+            },
+          },
+        };
+        expect(snapshot).toMatchObject(expected);
+        expect(restored).toMatchObject(expected);
+      } finally {
+        try {
+          if (restarted?.agentManager.getAgent(id)) await restarted.agentManager.closeAgent(id);
+          if (first.agentManager.getAgent(id)) await first.agentManager.closeAgent(id);
+        } finally {
+          await rm(directory, { recursive: true, force: true });
+        }
+      }
+    },
+  );
+
   test.each<RewindMode>(["conversation", "files", "both"])(
     "Claude %s 回退把界面消息标识转换为已记录的原生标识",
     async (mode) => {

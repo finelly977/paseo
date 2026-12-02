@@ -7,7 +7,7 @@ import type {
 } from "./agent-sdk-types.js";
 import type { AgentManager, ManagedAgent } from "./agent-manager.js";
 import type { AgentStorage } from "./agent-storage.js";
-import { ensureAgentLoaded } from "./agent-loading.js";
+import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "./agent-loading.js";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
 import type { ActiveTurnBehavior } from "@getpaseo/protocol/messages";
 
@@ -198,6 +198,8 @@ export interface SendPromptToAgentParams {
    * schedule fires, notify-on-finish).
    */
   unarchive?: boolean;
+  /** 按角色复用时，只向未归档的空闲会话派发，不替换并发启动的任务。 */
+  requireIdle?: boolean;
   /** 参见 {@link StartAgentRunOptions.clearPendingPermissions}。 */
   clearPendingPermissions?: boolean;
   /** 冷恢复 Codex 会话时默认启用原生历史延迟加载，避免发消息前同步水合整段旧历史。 */
@@ -265,6 +267,7 @@ export async function sendPromptToAgent(
 
   const record = await params.agentStorage.get(params.agentId);
   if (record?.archivedAt) {
+    if (params.requireIdle) throw new Error(`子智能体 ${params.agentId} 已归档，不能复用。`);
     if (!unarchive) {
       return { disposition: "turn_started" };
     }
@@ -275,7 +278,8 @@ export async function sendPromptToAgent(
   const nativeHistory = params.nativeHistory ?? isCodexRecord;
   const progressiveHistory = params.progressiveHistory ?? isCodexRecord;
 
-  await ensureAgentLoaded(params.agentId, {
+  const load = params.requireIdle ? ensureUnarchivedAgentLoaded : ensureAgentLoaded;
+  await load(params.agentId, {
     agentManager: params.agentManager,
     agentStorage: params.agentStorage,
     ...(nativeHistory ? { nativeHistory: true } : {}),
@@ -283,6 +287,11 @@ export async function sendPromptToAgent(
     logger: params.logger,
   });
 
+  if (params.requireIdle && params.agentManager.hasInFlightRun(params.agentId)) {
+    throw new Error(
+      `子智能体 ${params.agentId} 已开始其他任务，请等待其完成或另建子智能体并行执行。`,
+    );
+  }
   if (params.sessionMode) {
     await params.agentManager.setAgentMode(params.agentId, params.sessionMode);
   }
@@ -292,7 +301,7 @@ export async function sendPromptToAgent(
     : params.runOptions;
 
   return await startAgentRun(params.agentManager, params.agentId, params.prompt, params.logger, {
-    replaceRunning: true,
+    replaceRunning: !params.requireIdle,
     activeTurnBehavior: params.activeTurnBehavior,
     clearPendingPermissions: params.clearPendingPermissions,
     runOptions,

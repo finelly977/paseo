@@ -3530,6 +3530,268 @@ describe("create_agent MCP tool", () => {
   });
 });
 
+describe("MCP 编排角色查询与复用", () => {
+  const preset = {
+    id: "team",
+    name: "工程团队",
+    primary: { provider: "claude", rolePrompt: "主持" },
+    workers: [
+      {
+        id: "impl",
+        name: "实施",
+        provider: "claude",
+        rolePrompt: "编写代码",
+        workspaceStrategy: "shared",
+      },
+      {
+        id: "review",
+        name: "评审",
+        provider: "claude",
+        rolePrompt: "评审代码",
+        workspaceStrategy: "shared",
+      },
+    ],
+  };
+  const config = { provider: "claude", cwd: REPO_CWD, orchestrationPresetId: preset.id };
+  const labels = { [PARENT_AGENT_ID_LABEL]: "parent" };
+  const roleLabels = {
+    ...labels,
+    "paseo.orchestrationPresetId": preset.id,
+    "paseo.orchestrationRoleId": "impl",
+  };
+  const older = "2026-01-01T00:00:00.000Z";
+  const newer = "2026-01-02T00:00:00.000Z";
+  function online(id: string, overrides: Partial<ManagedAgent> = {}) {
+    return createManagedAgent({
+      id,
+      cwd: REPO_CWD,
+      config: { ...config, orchestrationRoleId: "impl" },
+      labels,
+      updatedAt: new Date(older),
+      ...overrides,
+    });
+  }
+  function cold(id: string, overrides: Partial<StoredAgentRecord> = {}) {
+    return createStoredRecord({
+      id,
+      cwd: TARGET_CWD,
+      archivedAt: null,
+      updatedAt: older,
+      labels: roleLabels,
+      ...overrides,
+    });
+  }
+  async function toolsFor(
+    live: ManagedAgent[],
+    stored: StoredAgentRecord[],
+    scope: "primary" | "plain" | "top" = "primary",
+  ) {
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    const parent = createManagedAgent({
+      id: "parent",
+      config: scope === "primary" ? config : { provider: "claude", cwd: REPO_CWD },
+    });
+    const agents = new Map([parent, ...live].map((agent) => [agent.id, agent]));
+    spies.agentManager.requireOrchestrationPreset.mockReturnValue(preset);
+    spies.agentManager.listAgents.mockImplementation(() => [...agents.values()]);
+    spies.agentManager.getAgent.mockImplementation((id: string) => agents.get(id) ?? null);
+    spies.agentStorage.list.mockResolvedValue(stored);
+    spies.agentStorage.get.mockImplementation(
+      async (id: string) => stored.find((record) => record.id === id) ?? null,
+    );
+    spies.agentManager.resumeAgentFromPersistence.mockImplementation(
+      async (_handle, _overrides, id: string) => {
+        const agent = online(id);
+        agents.set(id, agent);
+        return agent;
+      },
+    );
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      logger: createTestLogger(),
+      providerSnapshotManager: createOpenCodeManager().manager,
+      ...(scope !== "top" ? { callerAgentId: parent.id } : {}),
+    });
+    const send = (args: Record<string, unknown>) =>
+      invokeToolWithParsedInput(registeredTool(server, "send_agent_prompt"), {
+        prompt: "继续任务",
+        notifyOnFinish: false,
+        ...args,
+      });
+    const query = async () =>
+      (await registeredTool(server, "get_active_orchestration").handler({})).structuredContent;
+    return { server, query, send, spies };
+  }
+
+  it("MCP 客户端可只传角色名，继续使用上轮出错的子智能体", async () => {
+    const { server } = await toolsFor(
+      [online("retry", { lifecycle: "error", lastError: "上轮失败" })],
+      [],
+    );
+    const client = await connectInMemoryMcpClient(server);
+    try {
+      const { tools } = await client.listTools();
+      const schema = tools.find((tool) => tool.name === "send_agent_prompt")?.inputSchema;
+      expect(schema).toMatchObject({
+        type: "object",
+        required: ["prompt"],
+        properties: {
+          agentId: { type: "string" },
+          orchestrationRole: { type: "string" },
+        },
+      });
+      const result = await client.callTool({
+        name: "send_agent_prompt",
+        arguments: {
+          orchestrationRole: "实施",
+          prompt: "重试",
+          notifyOnFinish: false,
+        },
+      });
+      expect(result.structuredContent).toMatchObject({
+        success: true,
+        agentId: "retry",
+        orchestrationRoleId: "impl",
+      });
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it.each(["plain", "top"] as const)("无编排或非智能体调用不列出子会话：%s", async (scope) => {
+    const { query, send, spies } = await toolsFor([], [cold("worker")], scope);
+    expect(await query()).toEqual({ preset: null, workers: [] });
+    await expect(send({ orchestrationRole: "impl" })).rejects.toThrow(
+      scope === "top" ? "只有智能体会话" : "当前会话未启用编排",
+    );
+    expect(spies.agentStorage.list).not.toHaveBeenCalled();
+  });
+
+  it("合并在线与冷会话，按归属、编排与角色过滤；归档和内部记录不因在线而重新出现", async () => {
+    const live = [
+      online("active", { lifecycle: "running", workspaceId: "shared" }),
+      online("archived"),
+      online("internal"),
+      online("live-internal", { internal: true }),
+    ];
+    const stored = [
+      cold("tie"),
+      cold("latest", {
+        updatedAt: newer,
+        workspaceId: "isolated",
+        config: { orchestrationPresetId: "team", orchestrationRoleId: "review" },
+      }),
+      cold("active", { title: "当前标题", lastStatus: "closed" }),
+      cold("archived", { archivedAt: newer }),
+      cold("internal", { internal: true }),
+      cold("archived-only", { archivedAt: newer }),
+      cold("other-parent", {
+        labels: { ...roleLabels, [PARENT_AGENT_ID_LABEL]: "other" },
+      }),
+      cold("other-preset", { config: { orchestrationPresetId: "other" } }),
+      cold("removed-role", { config: { orchestrationRoleId: "removed" } }),
+    ];
+    const { query } = await toolsFor(live, stored);
+    expect(await query()).toEqual({
+      preset,
+      workers: [
+        {
+          agentId: "latest",
+          roleId: "review",
+          roleName: "评审",
+          cwd: TARGET_CWD,
+          title: "Stored agent",
+          status: "closed",
+          sessionId: "session-123",
+          workspaceId: "isolated",
+          updatedAt: newer,
+        },
+        {
+          agentId: "active",
+          roleId: "impl",
+          roleName: "实施",
+          cwd: REPO_CWD,
+          title: "当前标题",
+          status: "running",
+          workspaceId: "shared",
+          updatedAt: older,
+        },
+        {
+          agentId: "tie",
+          roleId: "impl",
+          roleName: "实施",
+          cwd: TARGET_CWD,
+          title: "Stored agent",
+          status: "closed",
+          sessionId: "session-123",
+          updatedAt: older,
+        },
+      ],
+    });
+  });
+
+  it.each([
+    { key: "impl", coldNewest: false, background: true },
+    { key: "实施", coldNewest: true, background: false },
+  ])(
+    "按 $key 跳过更新的忙碌会话，向最近可用的子智能体派发",
+    async ({ key, coldNewest, background }) => {
+      const { send, spies } = await toolsFor(
+        [
+          online("busy", { lifecycle: "running", updatedAt: new Date("2026-01-03T00:00:00Z") }),
+          online("idle", { updatedAt: new Date(coldNewest ? older : newer) }),
+        ],
+        [cold("released", { updatedAt: coldNewest ? newer : older })],
+      );
+      const id = coldNewest ? "released" : "idle";
+      const result = await send({ orchestrationRole: key, background });
+      expect(result.structuredContent).toMatchObject({
+        success: true,
+        agentId: id,
+        orchestrationRoleId: "impl",
+      });
+      expect(spies.agentManager.streamAgent).toHaveBeenCalledWith(id, "继续任务", undefined);
+      expect(spies.agentManager.resumeAgentFromPersistence).toHaveBeenCalledTimes(
+        coldNewest ? 1 : 0,
+      );
+      expect(spies.agentManager.createAgent).not.toHaveBeenCalled();
+    },
+  );
+
+  it("忙碌时列出运行与初始化中的子会话；无候选、角色无效或参数冲突时不发送", async () => {
+    const { send, spies } = await toolsFor(
+      [
+        online("running-child", { lifecycle: "running" }),
+        online("starting-child", { lifecycle: "initializing" }),
+      ],
+      [],
+    );
+    await expect(send({ orchestrationRole: "impl" })).rejects.toThrow(
+      /running-child.*starting-child.*等待.*create_agent\(orchestrationRole: "impl"\)/,
+    );
+    await expect(send({ orchestrationRole: "review" })).rejects.toThrow(
+      '尚未为角色「评审（review）」创建子智能体，请先调用 create_agent(orchestrationRole: "review") 创建。',
+    );
+    await expect(send({ orchestrationRole: "missing" })).rejects.toThrow("可用角色：");
+    await expect(send({ agentId: "running-child", orchestrationRole: "impl" })).rejects.toThrow(
+      "不能同时提供 agentId 和 orchestrationRole",
+    );
+    await expect(send({})).rejects.toThrow("必须提供 agentId 或 orchestrationRole");
+    expect(spies.agentManager.streamAgent).not.toHaveBeenCalled();
+  });
+
+  it("按角色选中后若目标已被占用或归档，不抢占或重新打开它", async () => {
+    const { send, spies } = await toolsFor([online("worker")], []);
+    spies.agentManager.hasInFlightRun.mockReturnValue(true);
+    await expect(send({ orchestrationRole: "impl" })).rejects.toThrow("已开始其他任务");
+    spies.agentStorage.get.mockResolvedValue(cold("worker", { archivedAt: newer }));
+    await expect(send({ orchestrationRole: "impl" })).rejects.toThrow("已归档");
+    expect(spies.agentManager.streamAgent).not.toHaveBeenCalled();
+  });
+});
+
 describe("send_agent_prompt MCP tool", () => {
   const logger = createTestLogger();
   const existingCwd = process.cwd();
@@ -6074,6 +6336,7 @@ describe("streamlined MCP dispatch optimizations", () => {
       success: true,
       agentId: targetRecord.id,
     });
+    expect(sendRes.structuredContent).not.toHaveProperty("orchestrationRoleId");
     expect(spies.agentManager.resumeAgentFromPersistence).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "01a1e963-d91f-7e22-b6bf-d2b5928b652c" }),
       expect.any(Object),
@@ -6090,6 +6353,11 @@ describe("streamlined MCP dispatch optimizations", () => {
     // 3. Direct lookup via unique shortId prefix
     const shortStatusRes = await statusTool.handler({ agentId: "20f727d" });
     expect(shortStatusRes.structuredContent.snapshot).toMatchObject({ id: targetRecord.id });
+    for (const agentId of [targetRecord.id, "20f727d"]) {
+      const followup = await invokeToolWithParsedInput(sendTool, { agentId, prompt: "继续" });
+      expect(followup.structuredContent.agentId).toBe(targetRecord.id);
+      expect(followup.structuredContent).not.toHaveProperty("orchestrationRoleId");
+    }
   });
 
   it("throws an explicit error on ambiguous agentId prefix", async () => {
@@ -6235,7 +6503,7 @@ describe("streamlined MCP dispatch optimizations", () => {
     });
     expect(
       (await registeredTool(server, "get_active_orchestration").handler({})).structuredContent,
-    ).toEqual({ preset });
+    ).toEqual({ preset, workers: [] });
     const tool = registeredTool(server, "create_agent");
     const task = { title: "后端", initialPrompt: "核查代码", notifyOnFinish: false };
     const r = await invokeToolWithParsedInput(tool, {
