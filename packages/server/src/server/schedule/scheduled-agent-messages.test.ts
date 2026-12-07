@@ -43,6 +43,21 @@ afterEach(async () => {
   directories.length = 0;
 });
 describe("普通定时消息", () => {
+  it("启动后没有计划时跳过记录扫描，创建第一条消息后照常派发", async () => {
+    const t = await setup();
+    const records = vi.spyOn(
+      t.service as unknown as { records(): Promise<ScheduledAgentMessageRecord[]> },
+      "records",
+    );
+    await t.service.tick();
+    expect(records).not.toHaveBeenCalled();
+    expect(t.deliver).not.toHaveBeenCalled();
+    await t.service.create({ agentId, clientMessageId: "first", text: "first", delayMinutes: 1 });
+    t.advance(60_000);
+    await t.service.tick();
+    expect(t.deliver).toHaveBeenCalledOnce();
+  });
+
   it("列表与取消结果返回完整恢复数据，取消后图片仍可读取", async () => {
     const t = await setup();
     const attachments = [

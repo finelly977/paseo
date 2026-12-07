@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { buildConversationIndexCache } from "./agent-conversation-index.js";
 import type { AgentTimelineItem } from "./agent-sdk-types.js";
 import type {
   AgentTimelineFetchOptions,
@@ -14,10 +15,16 @@ export interface SeedAgentTimelineOptions {
   timestamp?: string;
 }
 
-interface AgentTimelineState {
+interface TimelineRows {
   epoch: string;
-  rows: AgentTimelineRow[];
+  rows: readonly AgentTimelineRow[];
   nextSeq: number;
+}
+interface AgentTimelineState extends TimelineRows {
+  revision: number;
+  index?: ReturnType<typeof buildConversationIndexCache>;
+
+  rows: AgentTimelineRow[];
 }
 
 const DEFAULT_TIMELINE_FETCH_LIMIT = 200;
@@ -27,7 +34,7 @@ function cloneRow(row: AgentTimelineRow): AgentTimelineRow {
 }
 
 interface FetchContext {
-  state: AgentTimelineState;
+  state: TimelineRows;
   direction: NonNullable<AgentTimelineFetchOptions["direction"]>;
   limit: number;
   selectAll: boolean;
@@ -35,10 +42,11 @@ interface FetchContext {
   minSeq: number;
   maxSeq: number;
   window: { minSeq: number; maxSeq: number; nextSeq: number };
+  copyRow: (row: AgentTimelineRow) => AgentTimelineRow;
 }
 
 function fetchTail(ctx: FetchContext): AgentTimelineFetchResult {
-  const { state, direction, limit, selectAll, minSeq, window } = ctx;
+  const { state, direction, limit, selectAll, minSeq, window, copyRow } = ctx;
   const selected =
     selectAll || limit >= state.rows.length
       ? state.rows
@@ -52,15 +60,26 @@ function fetchTail(ctx: FetchContext): AgentTimelineFetchResult {
     window,
     hasOlder: selected.length > 0 && selected[0].seq > minSeq,
     hasNewer: false,
-    rows: selected.map(cloneRow),
+    rows: selected.map(copyRow),
   };
 }
 
+function lowerBound(rows: readonly AgentTimelineRow[], seq: number, exclusive = false): number {
+  let lo = 0,
+    hi = rows.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (rows[mid].seq < seq || (exclusive && rows[mid].seq === seq)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 function fetchAfter(ctx: FetchContext): AgentTimelineFetchResult {
-  const { state, direction, limit, selectAll, cursor, minSeq, maxSeq, window } = ctx;
+  const { state, direction, limit, selectAll, cursor, minSeq, maxSeq, window, copyRow } = ctx;
   const baseSeq = cursor?.seq ?? 0;
-  const startIdx = state.rows.findIndex((row) => row.seq > baseSeq);
-  if (startIdx < 0) {
+  const startIdx = lowerBound(state.rows, baseSeq, true);
+  if (startIdx === state.rows.length) {
     return {
       epoch: state.epoch,
       direction,
@@ -87,19 +106,18 @@ function fetchAfter(ctx: FetchContext): AgentTimelineFetchResult {
     window,
     hasOlder: selected[0].seq > minSeq,
     hasNewer: lastSelected !== null && lastSelected !== undefined && lastSelected.seq < maxSeq,
-    rows: selected.map(cloneRow),
+    rows: selected.map(copyRow),
   };
 }
 
 function fetchBefore(ctx: FetchContext): AgentTimelineFetchResult {
-  const { state, direction, limit, selectAll, cursor, minSeq, window } = ctx;
+  const { state, direction, limit, selectAll, cursor, minSeq, window, copyRow } = ctx;
   const beforeSeq = cursor?.seq ?? state.nextSeq;
-  const endExclusive = state.rows.findIndex((row) => row.seq >= beforeSeq);
-  const boundedRows = endExclusive < 0 ? state.rows : state.rows.slice(0, endExclusive);
-  const selected =
-    selectAll || limit >= boundedRows.length
-      ? boundedRows
-      : boundedRows.slice(boundedRows.length - limit);
+  const endExclusive = lowerBound(state.rows, beforeSeq);
+  const selected = state.rows.slice(
+    selectAll ? 0 : Math.max(0, endExclusive - limit),
+    endExclusive,
+  );
   return {
     epoch: state.epoch,
     direction,
@@ -108,8 +126,8 @@ function fetchBefore(ctx: FetchContext): AgentTimelineFetchResult {
     gap: false,
     window,
     hasOlder: selected.length > 0 && selected[0].seq > minSeq,
-    hasNewer: endExclusive >= 0,
-    rows: selected.map(cloneRow),
+    hasNewer: endExclusive < state.rows.length,
+    rows: selected.map(copyRow),
   };
 }
 
@@ -117,11 +135,11 @@ function fetchReset(
   ctx: FetchContext,
   flags: { staleCursor: boolean; gap: boolean },
 ): AgentTimelineFetchResult {
-  const { state, direction, limit, selectAll, minSeq, window } = ctx;
+  const { state, direction, limit, selectAll, minSeq, window, copyRow } = ctx;
   const rows =
     selectAll || limit >= state.rows.length
-      ? state.rows.map(cloneRow)
-      : state.rows.slice(state.rows.length - limit).map(cloneRow);
+      ? state.rows.map(copyRow)
+      : state.rows.slice(state.rows.length - limit).map(copyRow);
   return {
     epoch: state.epoch,
     direction,
@@ -133,6 +151,71 @@ function fetchReset(
     hasNewer: false,
     rows,
   };
+}
+
+export function selectTimelineRows(
+  state: TimelineRows,
+  options?: AgentTimelineFetchOptions,
+  copyRow = cloneRow,
+): AgentTimelineFetchResult {
+  const direction = options?.direction ?? "tail";
+  const requestedLimit = options?.limit;
+  const limit =
+    requestedLimit === undefined
+      ? DEFAULT_TIMELINE_FETCH_LIMIT
+      : Math.max(0, Math.floor(requestedLimit));
+  const cursor = options?.cursor;
+  const minSeq = state.rows.length ? state.rows[0].seq : 0;
+  const maxSeq = state.rows.length ? state.rows[state.rows.length - 1].seq : 0;
+  const selectAll = limit === 0;
+
+  const window = {
+    minSeq,
+    maxSeq,
+    nextSeq: state.nextSeq,
+  };
+
+  const ctx: FetchContext = {
+    state,
+    direction,
+    limit,
+    selectAll,
+    cursor,
+    minSeq,
+    maxSeq,
+    window,
+    copyRow,
+  };
+
+  if (cursor && typeof cursor.epoch === "string" && cursor.epoch !== state.epoch) {
+    return fetchReset(ctx, { staleCursor: true, gap: false });
+  }
+
+  if (direction === "after" && cursor && state.rows.length > 0 && cursor.seq < minSeq - 1) {
+    return fetchReset(ctx, { staleCursor: false, gap: true });
+  }
+
+  if (state.rows.length === 0) {
+    return {
+      epoch: state.epoch,
+      direction,
+      reset: false,
+      staleCursor: false,
+      gap: false,
+      window,
+      hasOlder: false,
+      hasNewer: false,
+      rows: [],
+    };
+  }
+
+  if (direction === "tail") {
+    return fetchTail(ctx);
+  }
+  if (direction === "after") {
+    return fetchAfter(ctx);
+  }
+  return fetchBefore(ctx);
 }
 
 export class InMemoryAgentTimelineStore {
@@ -149,6 +232,7 @@ export class InMemoryAgentTimelineStore {
       : this.buildRowsFromItems(options?.items ?? [], options?.nextSeq ?? 1, timestamp);
     const nextSeq = options?.nextSeq ?? (rows.length ? rows[rows.length - 1].seq + 1 : 1);
     this.states.set(agentId, {
+      revision: (this.states.get(agentId)?.revision ?? 0) + 1,
       epoch: options?.epoch ?? randomUUID(),
       rows,
       nextSeq,
@@ -205,7 +289,30 @@ export class InMemoryAgentTimelineStore {
     if (!row || row.item.type !== "user_message") return null;
     const enriched: AgentTimelineRow = { ...row, providerMessageId };
     state.rows[index] = enriched;
+    state.revision++;
     return cloneRow(enriched);
+  }
+
+  // 只供当前同步读取阶段；rows 是实时只读视图。
+  getReadonlySnapshot(agentId: string) {
+    const { epoch, revision, rows, nextSeq } = this.requireState(agentId);
+    return {
+      epoch,
+      revision,
+      rows: rows as readonly Readonly<AgentTimelineRow>[],
+      window: { minSeq: rows[0]?.seq ?? 0, maxSeq: rows.at(-1)?.seq ?? 0, nextSeq },
+    };
+  }
+
+  getConversationIndex(agentId: string, full: boolean) {
+    const state = this.requireState(agentId);
+    if (
+      !state.index ||
+      state.index.epoch !== state.epoch ||
+      state.index.revision !== state.revision
+    )
+      state.index = buildConversationIndexCache(state.epoch, state.revision, state.rows);
+    return full ? state.index.full : state.index.legacy;
   }
 
   getEpoch(agentId: string): string {
@@ -214,63 +321,7 @@ export class InMemoryAgentTimelineStore {
 
   fetch(agentId: string, options?: AgentTimelineFetchOptions): AgentTimelineFetchResult {
     const state = this.requireState(agentId);
-    const direction = options?.direction ?? "tail";
-    const requestedLimit = options?.limit;
-    const limit =
-      requestedLimit === undefined
-        ? DEFAULT_TIMELINE_FETCH_LIMIT
-        : Math.max(0, Math.floor(requestedLimit));
-    const cursor = options?.cursor;
-    const minSeq = state.rows.length ? state.rows[0].seq : 0;
-    const maxSeq = state.rows.length ? state.rows[state.rows.length - 1].seq : 0;
-    const selectAll = limit === 0;
-
-    const window = {
-      minSeq,
-      maxSeq,
-      nextSeq: state.nextSeq,
-    };
-
-    const ctx: FetchContext = {
-      state,
-      direction,
-      limit,
-      selectAll,
-      cursor,
-      minSeq,
-      maxSeq,
-      window,
-    };
-
-    if (cursor && typeof cursor.epoch === "string" && cursor.epoch !== state.epoch) {
-      return fetchReset(ctx, { staleCursor: true, gap: false });
-    }
-
-    if (direction === "after" && cursor && state.rows.length > 0 && cursor.seq < minSeq - 1) {
-      return fetchReset(ctx, { staleCursor: false, gap: true });
-    }
-
-    if (state.rows.length === 0) {
-      return {
-        epoch: state.epoch,
-        direction,
-        reset: false,
-        staleCursor: false,
-        gap: false,
-        window,
-        hasOlder: false,
-        hasNewer: false,
-        rows: [],
-      };
-    }
-
-    if (direction === "tail") {
-      return fetchTail(ctx);
-    }
-    if (direction === "after") {
-      return fetchAfter(ctx);
-    }
-    return fetchBefore(ctx);
+    return selectTimelineRows(state, options);
   }
 
   append(
@@ -288,6 +339,7 @@ export class InMemoryAgentTimelineStore {
     };
     state.nextSeq += 1;
     state.rows.push(row);
+    state.revision++;
     return cloneRow(row);
   }
 

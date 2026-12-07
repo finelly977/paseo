@@ -85,6 +85,7 @@ import {
   type PendingForegroundRun,
 } from "./agent-run-state.js";
 import { getAgentProviderDefinition } from "@getpaseo/protocol/provider-manifest";
+import { withoutAgyPrefix } from "./providers/agy-rewind-prefix-store.js";
 import { invokeRewindCapability, type RewindMode } from "./rewind/rewind.js";
 import { isSystemInjectedEnvelope } from "./agent-prompt.js";
 import { stripInternalPaseoMcpServer, withRuntimePaseoMcpServer } from "./runtime-mcp-config.js";
@@ -993,7 +994,7 @@ export class AgentManager {
     if (!this.durableTimelineStore) return undefined;
     return new DurableTimelineBuffer(
       this.durableTimelineStore,
-      options.durableTimelineCoalesceWindowMs ?? 25,
+      options.durableTimelineCoalesceWindowMs ?? 350,
       options.durableTimelineTimers ?? { setTimeout, clearTimeout },
       (agentId, error) => {
         this.logger.error({ err: error, agentId }, "Failed to persist queued timeline rows");
@@ -1395,6 +1396,13 @@ export class AgentManager {
     return [...saved, ...current];
   }
 
+  getReadonlyTimelineSnapshot(id: string) {
+    return this.timelineStore.getReadonlySnapshot(id);
+  }
+  getConversationIndex(id: string, full: boolean) {
+    return this.timelineStore.getConversationIndex(id, full);
+  }
+
   fetchTimeline(id: string, options?: AgentTimelineFetchOptions): AgentTimelineFetchResult {
     this.requireAgent(id);
     const cursor = options?.cursor ? this.resolveTimelineCursor(id, options.cursor) : undefined;
@@ -1657,7 +1665,7 @@ export class AgentManager {
       agentId ?? this.idFactory(),
       "resumeAgentFromPersistence",
     );
-    const metadata = (handle.metadata ?? {}) as Partial<AgentSessionConfig>;
+    const metadata = withoutAgyPrefix(handle.metadata ?? {}) as Partial<AgentSessionConfig>;
     const mergedConfig = {
       ...metadata,
       ...overrides,

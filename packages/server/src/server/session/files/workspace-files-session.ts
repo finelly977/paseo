@@ -1,5 +1,5 @@
 import type pino from "pino";
-import { relative } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 import {
   encodeFileTransferFrame,
@@ -39,14 +39,14 @@ import {
   type FileObserver as WorkspaceDirectoryObserver,
   type FileObserverSubscription,
 } from "../../file-observer/index.js";
+import { resolveGitIgnoredDirectories } from "../../git-ignored-directories.js";
 import { getProjectIcon } from "../../../utils/project-icon.js";
 
 const DIRECTORY_UPDATE_DEBOUNCE_MS = 150;
 const DIRECTORY_UPDATE_MAX_WAIT_MS = 1_000;
 
 interface DirectorySubscription {
-  token: object;
-  subscription: FileObserverSubscription;
+  subscription: FileObserverSubscription | null;
   cancelPendingUpdate(): void;
 }
 
@@ -69,6 +69,7 @@ export interface WorkspaceFilesSessionOptions {
   logger: pino.Logger;
   fileObserver?: WorkspaceFileObserver;
   directoryObserver?: WorkspaceDirectoryObserver;
+  resolveIgnoredDirectories?: (cwd: string) => Promise<string[]>;
 }
 
 /**
@@ -85,6 +86,7 @@ export class WorkspaceFilesSession {
   private readonly fileUploads: FileUploadStore;
   private readonly fileObserver: WorkspaceFileObserver;
   private readonly directoryObserver: WorkspaceDirectoryObserver;
+  private readonly resolveIgnoredDirectories: (cwd: string) => Promise<string[]>;
   private readonly fileSubscriptions = new Map<string, () => void>();
   private readonly directorySubscriptions = new Map<string, DirectorySubscription>();
 
@@ -95,6 +97,8 @@ export class WorkspaceFilesSession {
     this.fileUploads = new FileUploadStore({ paseoHome: options.paseoHome });
     this.fileObserver = options.fileObserver ?? workspaceFileObserver;
     this.directoryObserver = options.directoryObserver ?? createFileObserver();
+    this.resolveIgnoredDirectories =
+      options.resolveIgnoredDirectories ?? resolveGitIgnoredDirectories;
   }
 
   async handleFileSubscribeRequest(request: FileSubscribeRequest): Promise<void> {
@@ -145,8 +149,8 @@ export class WorkspaceFilesSession {
   }
 
   async handleDirectorySubscribeRequest(request: DirectorySubscribeRequest): Promise<void> {
-    const cwd = request.cwd.trim();
-    if (!cwd) {
+    const requestedCwd = request.cwd.trim();
+    if (!requestedCwd) {
       this.host.emit({
         type: "fs.directory.subscribe.response",
         payload: {
@@ -159,7 +163,7 @@ export class WorkspaceFilesSession {
       return;
     }
 
-    const token = {};
+    const cwd = resolve(requestedCwd);
     let updateTimer: ReturnType<typeof setTimeout> | null = null;
     let updateBatchStartedAt: number | null = null;
     const pendingChangedPaths = new Set<string>();
@@ -171,10 +175,12 @@ export class WorkspaceFilesSession {
       updateBatchStartedAt = null;
       pendingChangedPaths.clear();
     };
+    const state: DirectorySubscription = { subscription: null, cancelPendingUpdate };
+    const isActive = () => this.directorySubscriptions.get(request.subscriptionId) === state;
     const emitPendingUpdate = () => {
       updateTimer = null;
       updateBatchStartedAt = null;
-      if (this.directorySubscriptions.get(request.subscriptionId)?.token !== token) return;
+      if (!isActive()) return;
       const paths = Array.from(pendingChangedPaths);
       pendingChangedPaths.clear();
       this.host.emit({
@@ -197,37 +203,74 @@ export class WorkspaceFilesSession {
       );
     };
 
-    try {
-      await this.releaseDirectorySubscription(request.subscriptionId);
-      const subscription = await this.directoryObserver.subscribe(cwd, (error, events) => {
-        const activeSubscription = this.directorySubscriptions.get(request.subscriptionId);
-        if (activeSubscription?.token !== token) return;
-        if (error) {
-          cancelPendingUpdate();
-          this.logger.error(
-            { err: error, cwd, subscriptionId: request.subscriptionId },
-            "工作区目录观察失败",
-          );
-          this.host.emit({
-            type: "fs.directory.update",
-            payload: {
-              status: "error",
-              subscriptionId: request.subscriptionId,
-              error: getErrorMessage(error),
-            },
-          });
-          return;
+    const baseIgnore = [join(cwd, ".git"), join(cwd, "node_modules")];
+    const loadIgnore = async () => [
+      ...new Set([...baseIgnore, ...(await this.resolveIgnoredDirectories(cwd))]),
+    ];
+    let refreshing = false;
+    let refreshRequested = false;
+    const refreshIgnore = async () => {
+      refreshRequested = true;
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        while (isActive() && refreshRequested) {
+          refreshRequested = false;
+          try {
+            const ignore = await loadIgnore();
+            if (isActive() && state.subscription) await state.subscription.updateIgnore(ignore);
+          } catch (error) {
+            this.logger.warn({ err: error, cwd }, "刷新工作区目录忽略规则失败");
+          }
         }
-        if (events.length === 0) return;
-        schedulePendingUpdate(
-          events.map((event) => relative(cwd, event.path).replaceAll("\\", "/") || "."),
-        );
+      } finally {
+        refreshing = false;
+      }
+    };
+
+    const previous = this.releaseDirectorySubscription(request.subscriptionId);
+    this.directorySubscriptions.set(request.subscriptionId, state);
+    try {
+      await previous;
+      const ignore = await loadIgnore().catch((error) => {
+        // 非 Git 目录仍可浏览和订阅。
+        this.logger.debug({ err: error, cwd }, "读取 Git 忽略目录失败，仅使用基础忽略规则");
+        return baseIgnore;
       });
-      this.directorySubscriptions.set(request.subscriptionId, {
-        token,
-        subscription,
-        cancelPendingUpdate,
-      });
+      if (!isActive()) return;
+      const subscription = await this.directoryObserver.subscribe(
+        cwd,
+        (error, events) => {
+          if (!isActive() || !state.subscription) return;
+          if (error) {
+            cancelPendingUpdate();
+            this.logger.error(
+              { err: error, cwd, subscriptionId: request.subscriptionId },
+              "工作区目录观察失败",
+            );
+            this.host.emit({
+              type: "fs.directory.update",
+              payload: {
+                status: "error",
+                subscriptionId: request.subscriptionId,
+                error: getErrorMessage(error),
+              },
+            });
+            return;
+          }
+          if (events.length === 0) return;
+          schedulePendingUpdate(
+            events.map((event) => relative(cwd, event.path).replaceAll("\\", "/") || "."),
+          );
+          if (events.some((event) => basename(event.path) === ".gitignore")) void refreshIgnore();
+        },
+        { ignore },
+      );
+      if (!isActive()) {
+        await subscription.unsubscribe();
+        return;
+      }
+      state.subscription = subscription;
       this.host.emit({
         type: "fs.directory.subscribe.response",
         payload: {
@@ -242,6 +285,8 @@ export class WorkspaceFilesSession {
         { err: error, cwd, subscriptionId: request.subscriptionId },
         "订阅工作区目录失败",
       );
+      if (!isActive()) return;
+      this.directorySubscriptions.delete(request.subscriptionId);
       this.host.emit({
         type: "fs.directory.subscribe.response",
         payload: {
@@ -353,14 +398,13 @@ export class WorkspaceFilesSession {
   }
 
   async dispose(): Promise<void> {
-    await this.fileUploads.dispose();
     for (const unsubscribe of this.fileSubscriptions.values()) unsubscribe();
     this.fileSubscriptions.clear();
     for (const subscription of this.directorySubscriptions.values()) {
       subscription.cancelPendingUpdate();
     }
     this.directorySubscriptions.clear();
-    await this.directoryObserver.close();
+    await Promise.all([this.directoryObserver.close(), this.fileUploads.dispose()]);
   }
 
   private async releaseDirectorySubscription(subscriptionId: string): Promise<void> {
@@ -368,7 +412,7 @@ export class WorkspaceFilesSession {
     if (!subscription) return;
     this.directorySubscriptions.delete(subscriptionId);
     subscription.cancelPendingUpdate();
-    await subscription.subscription.unsubscribe();
+    if (subscription.subscription) await subscription.subscription.unsubscribe();
   }
 
   async handleFileExplorerRequest(request: FileExplorerRequest, source?: object): Promise<void> {

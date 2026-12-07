@@ -1,4 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
+import {
+  deduplicateIdenticalToolCallRows,
+  deduplicateToolHistory,
+  UNKNOWN_HISTORY_TIMESTAMP,
+} from "./tool-snapshot-dedup.js";
 
 import type { AgentTimelineItem } from "./agent-sdk-types.js";
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
@@ -61,17 +66,23 @@ export function reconcileProviderHistory(
   providerEntries: readonly ProviderHistoryTimelineEntry[],
   options?: { mode?: "incomplete" | "force" },
 ): AgentTimelineRow[] {
+  const canonicalWithoutDuplicates = deduplicateIdenticalToolCallRows(canonicalRows);
+  providerEntries = deduplicateToolHistory(providerEntries);
   if (providerEntries.length === 0) {
     return options?.mode === "force"
       ? []
-      : canonicalRows.map((row, index) => ({ ...row, seq: index + 1 }));
+      : canonicalWithoutDuplicates.map((row, index) => ({ ...row, seq: index + 1 }));
   }
+  const kept = new Set(canonicalWithoutDuplicates);
   const remaining = canonicalRows.map((row, canonicalIndex) => ({
     row,
     canonicalIndex,
-    used: false,
+    used: !kept.has(row),
   }));
-  const structuralCounts = countStructuralOccurrences(canonicalRows, providerEntries);
+  const redundantToolIndexes = remaining
+    .filter((candidate) => candidate.used)
+    .map((candidate) => candidate.canonicalIndex);
+  const structuralCounts = countStructuralOccurrences(canonicalWithoutDuplicates, providerEntries);
   const index = buildHistoryMatchIndex(remaining);
   const providerRows = providerEntries.map((entry) => {
     const match = takeMatch(index, entry.item, structuralCounts);
@@ -83,6 +94,7 @@ export function reconcileProviderHistory(
     providerRows,
     index,
   );
+  for (const canonicalIndex of redundantToolIndexes) emittedCanonicalIndexes.add(canonicalIndex);
   markRedundantSubmissions(remaining, emittedCanonicalIndexes);
   let prefixEnd = 0;
 
@@ -98,10 +110,7 @@ export function reconcileProviderHistory(
       for (const canonicalIndex of match.canonicalIndexes) {
         if (emittedCanonicalIndexes.has(canonicalIndex)) continue;
         const matchedRow = remaining[canonicalIndex]!.row;
-        rows.push({
-          ...(match.transferProviderIdentity ? mergeMatchedRow(matchedRow, entry) : matchedRow),
-          ...(entry.turnId !== undefined ? { turnId: entry.turnId } : {}),
-        });
+        rows.push(withMatchedHistoryMetadata(matchedRow, entry, match.transferProviderIdentity));
         emittedCanonicalIndexes.add(canonicalIndex);
       }
       continue;
@@ -125,6 +134,22 @@ export function reconcileProviderHistory(
     row.seq = position + 1;
   });
   return rows;
+}
+
+function withMatchedHistoryMetadata(
+  row: AgentTimelineRow,
+  entry: ProviderHistoryTimelineEntry,
+  transferProviderIdentity: boolean,
+): AgentTimelineRow {
+  const matched = transferProviderIdentity ? mergeMatchedRow(row, entry) : { ...row };
+  if (
+    entry.item.type === "tool_call" &&
+    matched.timestamp === UNKNOWN_HISTORY_TIMESTAMP &&
+    entry.timestamp !== undefined
+  ) {
+    matched.timestamp = entry.timestamp;
+  }
+  return entry.turnId !== undefined ? { ...matched, turnId: entry.turnId } : matched;
 }
 
 function markRedundantSubmissions(
@@ -418,6 +443,7 @@ function countStructuralOccurrences(
 }
 
 function structuralKey(item: AgentTimelineItem): string {
+  if (item.type === "tool_call") return structuralLookupKey(item);
   return item.type === "user_message"
     ? `user:${item.text}`
     : `${item.type}:${JSON.stringify(item)}`;

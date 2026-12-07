@@ -106,7 +106,7 @@ const ACTIONS_JOB_PAGE_MAX = 100;
 const FAILED_CHECK_JOB_LIMIT = 5;
 export const GITHUB_POLL_FAST_INTERVAL_MS = 20_000;
 export const GITHUB_POLL_SLOW_INTERVAL_MS = 120_000;
-export const GITHUB_POLL_ERROR_BACKOFF_CAP_MS = 300_000;
+export const GITHUB_POLL_ERROR_BACKOFF_CAP_MS = 1_800_000;
 // The PR status poller batches every due target into aliased GraphQL queries
 // instead of one `gh pr view` + facts query per workspace. Cost scales with the
 // GraphQL point budget (5,000/hour), so the batch size and the shared poll time
@@ -758,6 +758,11 @@ function graphqlString(value: string): string {
   return JSON.stringify(value);
 }
 
+// 查询模板没有块字符串或注释；动态字符串用 JSON 转义，字面量中的换行不会变成原始换行。
+function singleLineGraphql(query: string): string {
+  return query.replace(/\r?\n[\t ]*/g, " ").trim();
+}
+
 function buildBatchPullRequestStatusQuery(
   entries: Array<{ owner: string; name: string; headRef: string }>,
 ): string {
@@ -789,14 +794,14 @@ function buildBatchPullRequestStatusQuery(
     }
   }`,
   );
-  return `query PaseoBatchPullRequestStatus {
+  return singleLineGraphql(`query PaseoBatchPullRequestStatus {
   rateLimit {
     limit
     remaining
     resetAt
   }
 ${aliases.join("\n")}
-}\n${BATCH_PR_STATUS_FRAGMENT}`;
+}\n${BATCH_PR_STATUS_FRAGMENT}`);
 }
 
 function buildBatchPullRequestChecksQuery(
@@ -846,14 +851,14 @@ function buildBatchPullRequestChecksQuery(
     }
   }`,
   );
-  return `query PaseoBatchPullRequestChecks {
+  return singleLineGraphql(`query PaseoBatchPullRequestChecks {
   rateLimit {
     limit
     remaining
     resetAt
   }
 ${aliases.join("\n")}
-}`;
+}`);
 }
 
 function toBatchStatusCheckRollupNode(node: unknown): unknown {
@@ -2162,7 +2167,7 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
               "api",
               "graphql",
               "-f",
-              `query=${PULL_REQUEST_CHECKOUT_TARGET_QUERY}`,
+              `query=${singleLineGraphql(PULL_REQUEST_CHECKOUT_TARGET_QUERY)}`,
               "-F",
               `owner=${owner}`,
               "-F",
@@ -2225,7 +2230,7 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
                 "api",
                 "graphql",
                 "-f",
-                `query=${PULL_REQUEST_TIMELINE_QUERY}`,
+                `query=${singleLineGraphql(PULL_REQUEST_TIMELINE_QUERY)}`,
                 "-F",
                 `owner=${input.repoOwner}`,
                 "-F",
@@ -3076,7 +3081,7 @@ async function loadPullRequestGithubFacts(options: {
     "api",
     "graphql",
     "-f",
-    `query=${PULL_REQUEST_STATUS_FACTS_QUERY}`,
+    `query=${singleLineGraphql(PULL_REQUEST_STATUS_FACTS_QUERY)}`,
     "-F",
     `owner=${options.owner}`,
     "-F",

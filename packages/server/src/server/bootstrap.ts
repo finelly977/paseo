@@ -870,8 +870,14 @@ export async function createPaseoDaemon(
     serviceProxyListenTarget = parseListenString(config.serviceProxy.standaloneListen);
   }
 
-  const agentStorage = new AgentStorage(config.agentStoragePath, logger);
-  const timelineStore = new FileAgentTimelineStore(path.join(config.paseoHome, "agent-timelines"));
+  const agentStorage = new AgentStorage(
+    config.agentStoragePath,
+    logger,
+    path.join(config.paseoHome, "agy-rewind-prefixes"),
+  );
+  const timelineStore = new FileAgentTimelineStore(path.join(config.paseoHome, "agent-timelines"), {
+    logger,
+  });
   const projectRegistry = new FileBackedProjectRegistry(
     path.join(config.paseoHome, "projects", "projects.json"),
     logger,

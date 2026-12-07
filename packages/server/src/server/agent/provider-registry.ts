@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { Logger } from "pino";
 
 import type {
@@ -80,6 +81,7 @@ export interface ProviderDefinition extends AgentProviderDefinition {
 }
 
 export interface BuildProviderRegistryOptions {
+  paseoHome?: string;
   runtimeSettings?: AgentProviderRuntimeSettingsMap;
   providerOverrides?: Record<string, ProviderOverride>;
   workspaceGitService?: Pick<WorkspaceGitService, "resolveRepoRoot">;
@@ -91,7 +93,7 @@ export interface BuildProviderRegistryOptions {
 
 interface ProviderClientFactoryOptions extends Pick<
   BuildProviderRegistryOptions,
-  "workspaceGitService" | "managedProcesses" | "ompRuntime"
+  "workspaceGitService" | "managedProcesses" | "ompRuntime" | "paseoHome"
 > {
   openCodeBridge?: OpenCodeBridge;
   providerParams?: unknown;
@@ -136,10 +138,13 @@ const PROVIDER_CLIENT_FACTORIES: Record<string, ProviderClientFactory> = {
       logger,
       runtimeSettings,
     }),
-  agy: (logger, runtimeSettings) =>
+  agy: (logger, runtimeSettings, options) =>
     new AgyACPAgentClient({
       logger,
       runtimeSettings,
+      rewindPrefixDir: options?.paseoHome
+        ? join(options.paseoHome, "agy-rewind-prefixes")
+        : undefined,
     }),
   cursor: (logger, runtimeSettings) =>
     new CursorACPAgentClient({
@@ -663,7 +668,7 @@ function buildResolvedBuiltinProviders(
   runtimeSettings: AgentProviderRuntimeSettingsMap | undefined,
   options: Pick<
     BuildProviderRegistryOptions,
-    "workspaceGitService" | "managedProcesses" | "ompRuntime" | "openCodeBridge"
+    "workspaceGitService" | "managedProcesses" | "ompRuntime" | "paseoHome" | "openCodeBridge"
   >,
   isDev: boolean,
 ): Map<string, ResolvedProvider> {
@@ -696,6 +701,7 @@ function buildResolvedBuiltinProviders(
           managedProcesses: options.managedProcesses,
           ompRuntime: options.ompRuntime,
           openCodeBridge: options.openCodeBridge,
+          paseoHome: options.paseoHome,
           providerParams: override?.params,
         }),
     });
@@ -707,7 +713,7 @@ function buildResolvedBuiltinProviders(
 function addDerivedProviders(
   resolvedProviders: Map<string, ResolvedProvider>,
   providerOverrides: Record<string, ProviderOverride>,
-  options: Pick<BuildProviderRegistryOptions, "managedProcesses" | "openCodeBridge">,
+  options: Pick<BuildProviderRegistryOptions, "managedProcesses" | "openCodeBridge" | "paseoHome">,
 ): void {
   for (const [providerId, override] of Object.entries(providerOverrides)) {
     if (resolvedProviders.has(providerId) || BUILTIN_PROVIDER_IDS.includes(providerId)) {
@@ -800,6 +806,7 @@ function addDerivedProviders(
         baseFactory(logger, mergedRuntimeSettings, {
           managedProcesses: options.managedProcesses,
           openCodeBridge: options.openCodeBridge,
+          paseoHome: options.paseoHome,
           providerParams,
           customProvider: {
             id: providerId,
@@ -825,12 +832,14 @@ export function buildProviderRegistry(
       managedProcesses: options?.managedProcesses,
       ompRuntime: options?.ompRuntime,
       openCodeBridge: options?.openCodeBridge,
+      paseoHome: options?.paseoHome,
     },
     options?.isDev === true,
   );
   addDerivedProviders(resolvedProviders, providerOverrides, {
     managedProcesses: options?.managedProcesses,
     openCodeBridge: options?.openCodeBridge,
+    paseoHome: options?.paseoHome,
   });
 
   return Object.fromEntries(

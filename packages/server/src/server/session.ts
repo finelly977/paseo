@@ -109,11 +109,6 @@ import {
   buildAgentForkContextAttachment,
   resolveForkTurnLocator,
 } from "./agent/activity-curator.js";
-import {
-  buildAgentConversationIndex,
-  selectAgentConversationIndexPayload,
-  LEGACY_CONVERSATION_INDEX_LIMIT,
-} from "./agent/agent-conversation-index.js";
 import { startCreatedAgentInitialPrompt } from "./agent/agent-prompt.js";
 import { buildAgentPrompt } from "./agent/prompt-attachments.js";
 import { normalizeClientMessageId } from "./client-message-id.js";
@@ -574,8 +569,17 @@ function sessionRequestId(message: SessionInboundMessage): string | null {
   return null;
 }
 
+function resolveTimelineControlFetchLimit(
+  projection: TimelineProjectionMode,
+  pageLimit: number,
+  conversationLimit: number | undefined,
+): number {
+  if (conversationLimit === undefined) return pageLimit;
+  return projection === "projected" ? 1 : 0;
+}
+
 interface AgentTimelineProjectionSelection {
-  timeline: AgentTimelineFetchResult;
+  timeline: Pick<AgentTimelineFetchResult, "epoch" | "window">;
   entries: TimelineProjectionEntry[];
   startSeq: number | null;
   endSeq: number | null;
@@ -7080,12 +7084,14 @@ export class Session {
     pageLimit: number;
     conversationLimit?: number;
   }): AgentTimelineProjectionSelection {
-    const timeline = this.shouldUseFullTimelineForProjectedPage({
-      timeline: input.controlTimeline,
-      pageLimit: input.pageLimit,
-    })
-      ? this.agentManager.fetchTimeline(input.agentId, { direction: "tail", limit: 0 })
-      : input.controlTimeline;
+    const timeline =
+      input.conversationLimit !== undefined ||
+      this.shouldUseFullTimelineForProjectedPage({
+        timeline: input.controlTimeline,
+        pageLimit: input.pageLimit,
+      })
+        ? this.agentManager.getReadonlyTimelineSnapshot(input.agentId)
+        : input.controlTimeline;
     const page =
       input.conversationLimit !== undefined &&
       (input.controlTimeline.reset || input.direction === "tail")
@@ -7330,7 +7336,7 @@ export class Session {
       const controlTimeline = this.agentManager.fetchTimeline(msg.agentId, {
         direction,
         cursor,
-        limit: conversationLimit === undefined ? pageLimit : 0,
+        limit: resolveTimelineControlFetchLimit(projection, pageLimit, conversationLimit),
       });
       const selectedTimeline = this.selectTimelineProjection({
         agentId: msg.agentId,
@@ -7349,20 +7355,20 @@ export class Session {
         selectedTimeline.endSeq !== null
           ? { epoch: selectedTimeline.timeline.epoch, seq: selectedTimeline.endSeq }
           : null;
-      const fullConversationIndex = buildAgentConversationIndex(
-        this.agentManager.fetchTimeline(msg.agentId, { direction: "tail", limit: 0 }).rows,
-      );
+
       const supportsFullConversationIndex = source
         ? this.supportsForSource(CLIENT_CAPS.fullConversationIndex, source)
         : this.supports(CLIENT_CAPS.fullConversationIndex);
-      const conversationIndex = supportsFullConversationIndex
-        ? fullConversationIndex
-        : fullConversationIndex.slice(-LEGACY_CONVERSATION_INDEX_LIMIT);
-      const conversationIndexPayload = selectAgentConversationIndexPayload({
-        epoch: selectedTimeline.timeline.epoch,
-        entries: conversationIndex,
-        knownVersion: msg.conversationIndexVersion,
-      });
+      const index = this.agentManager.getConversationIndex(
+        msg.agentId,
+        supportsFullConversationIndex,
+      );
+      const conversationIndexPayload = {
+        conversationIndexVersion: index.version,
+        ...(index.version !== msg.conversationIndexVersion
+          ? { conversationIndex: index.entries }
+          : {}),
+      };
       const supportsReasoningMerge = source
         ? this.supportsForSource(CLIENT_CAPS.reasoningMergeEnum, source)
         : this.supports(CLIENT_CAPS.reasoningMergeEnum);

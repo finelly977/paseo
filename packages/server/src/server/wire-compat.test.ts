@@ -17,6 +17,8 @@ import { Session, type SessionOptions } from "./session.js";
 import { OWNER_PERMISSIONS } from "./authorization/index.js";
 import { createProviderSnapshotManagerStub } from "./test-utils/session-stubs.js";
 import type { AgentTimelineRow } from "./agent/agent-manager.js";
+import { InMemoryAgentTimelineStore } from "./agent/agent-timeline-store.js";
+import type { AgentTimelineFetchOptions } from "./agent/agent-timeline-store-types.js";
 import { handleCreatePaseoWorktreeRequest } from "./worktree-session.js";
 import { createPersistedProjectRecord } from "./workspace-registry.js";
 
@@ -101,7 +103,25 @@ interface SessionInternals {
 }
 
 class InMemoryAgentManager {
-  constructor(private readonly rows: AgentTimelineRow[]) {}
+  private readonly timeline = new InMemoryAgentTimelineStore();
+
+  constructor(rows: AgentTimelineRow[]) {
+    this.timeline.initialize("agent-1", { rows, epoch: "epoch-1" });
+  }
+
+  createRuntimeReadGuard(agentId: string) {
+    return () => {
+      if (agentId !== "agent-1") throw new Error("Unknown test agent");
+    };
+  }
+
+  async ensureCanonicalHistory() {
+    // 测试夹具直接装入完整时间线。
+  }
+
+  hasPendingHistory() {
+    return false;
+  }
 
   getAgent() {
     return {
@@ -147,19 +167,16 @@ class InMemoryAgentManager {
     };
   }
 
-  fetchTimeline() {
-    const minSeq = this.rows[0]?.seq ?? 0;
-    const maxSeq = this.rows.at(-1)?.seq ?? 0;
-    return {
-      epoch: "epoch-1",
-      reset: false,
-      staleCursor: false,
-      gap: false,
-      window: { minSeq, maxSeq, nextSeq: maxSeq + 1 },
-      rows: this.rows,
-      hasOlder: false,
-      hasNewer: false,
-    };
+  fetchTimeline(agentId: string, options: AgentTimelineFetchOptions) {
+    return this.timeline.fetch(agentId, options);
+  }
+
+  getReadonlyTimelineSnapshot(agentId: string) {
+    return this.timeline.getReadonlySnapshot(agentId);
+  }
+
+  getConversationIndex(agentId: string, full: boolean) {
+    return this.timeline.getConversationIndex(agentId, full);
   }
 
   listAgents() {

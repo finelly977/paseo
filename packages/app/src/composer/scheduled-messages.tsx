@@ -13,6 +13,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { ScheduledAgentMessageSummary } from "@getpaseo/protocol/messages";
 import { prepareScheduledDraft, type RestoredScheduledDraft } from "./scheduled-draft";
+import {
+  computeScheduledMessagesRefetchInterval,
+  SCHEDULED_MESSAGES_STALE_TIME_MS,
+} from "./scheduled-send-model";
+import { useRetainedPanelActive } from "@/components/retained-panel";
 import { resolveProviderUserImage } from "@/attachments/provider-user-image";
 
 export function ScheduledMessages({
@@ -26,12 +31,19 @@ export function ScheduledMessages({
 }) {
   const client = useHostRuntimeClient(serverId);
   const connected = useHostRuntimeIsConnected(serverId);
+  const isPanelActive = useRetainedPanelActive();
   const query = useFetchQuery({
     queryKey: ["scheduled-agent-messages", serverId, agentId],
     dataShape: "list",
-    staleTimeMs: 0,
-    enabled: connected && client !== null,
-    refetchInterval: 2000,
+    staleTimeMs: SCHEDULED_MESSAGES_STALE_TIME_MS,
+    enabled: connected && client !== null && isPanelActive,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    refetchInterval: (currentQuery) =>
+      computeScheduledMessagesRefetchInterval({
+        status: currentQuery.state.status,
+        messages: currentQuery.state.data,
+      }),
     queryFn: async () => {
       if (!client) throw new Error("主机已断开连接");
       return client.listScheduledAgentMessages(agentId);

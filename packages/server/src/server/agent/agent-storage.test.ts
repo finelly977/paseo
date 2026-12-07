@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { promises as fs } from "node:fs";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
+import { writeAgyPrefix } from "./providers/agy-rewind-prefix-store.js";
 import { AgentStorage } from "./agent-storage.js";
 import { buildConfigOverrides, buildSessionConfig } from "../persistence-hooks.js";
 import type { ManagedAgent } from "./agent-manager.js";
@@ -143,6 +144,72 @@ describe("AgentStorage", () => {
 
   afterEach(() => {
     rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test("加载和写入时迁移旧的 agy 撤回前缀，删除智能体时同时删除前缀文件", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "paseo-rewind-migration-"));
+    try {
+      const base = path.join(root, "agents");
+      const sidecars = path.join(root, "agy-rewind-prefixes");
+      const recordPath = path.join(base, "legacy.json");
+      const item = {
+        type: "tool_call" as const,
+        callId: "edit",
+        name: "edit",
+        status: "completed" as const,
+        error: null,
+        detail: { type: "edit" as const, filePath: "a" },
+      };
+      const record = {
+        id: "legacy",
+        provider: "agy",
+        cwd: root,
+        createdAt: "2026-12-07",
+        updatedAt: "2026-12-07",
+        lastStatus: "closed" as const,
+        labels: {},
+        persistence: {
+          provider: "agy",
+          sessionId: "native-1",
+          metadata: {
+            cwd: root,
+            rewoundTimelinePrefix: [item, item],
+            rewoundContext: "old context",
+          },
+        },
+      };
+      await fs.mkdir(base);
+      await fs.writeFile(recordPath, JSON.stringify(record));
+      const migratedStorage = new AgentStorage(base, logger);
+      const loaded = await migratedStorage.get("legacy");
+      const metadata = loaded?.persistence?.metadata;
+      expect(metadata).not.toHaveProperty("rewoundTimelinePrefix");
+      expect(metadata).not.toHaveProperty("rewoundContext");
+      const file = path.join(sidecars, String(metadata?.rewoundTimelinePrefixRef) + ".json");
+      expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual([item]);
+      expect(JSON.parse(await fs.readFile(recordPath, "utf8")).persistence.metadata).toEqual(
+        metadata,
+      );
+
+      const nextRef = await writeAgyPrefix(sidecars, [item]);
+      await migratedStorage.upsert({
+        ...record,
+        persistence: { ...record.persistence, metadata: { rewoundTimelinePrefixRef: nextRef } },
+      });
+      await expect(fs.readFile(file, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      await migratedStorage.remove("legacy");
+      expect(await fs.readdir(sidecars)).toEqual([]);
+
+      await migratedStorage.upsert({
+        ...record,
+        id: "empty",
+        persistence: { ...record.persistence, metadata: { rewoundTimelinePrefix: [] } },
+      });
+      expect((await migratedStorage.get("empty"))?.persistence?.metadata).toEqual({});
+      expect(await fs.readdir(sidecars)).toEqual([]);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 
   test("applySnapshot persists configs and snapshot metadata", async () => {
@@ -528,5 +595,34 @@ describe("AgentStorage", () => {
     const afterReload = new AgentStorage(storagePath, logger);
     const after = await afterReload.list();
     expect(after.some((r) => r.id === agentId)).toBe(false);
+  });
+
+  test("keeps legacy agent record when rewoundTimelinePrefix migration fails on load", async () => {
+    const agentId = "agent-bad-legacy-prefix";
+    const projectDir = path.join(storagePath, "tmp-project");
+    await fs.mkdir(projectDir, { recursive: true });
+    await fs.writeFile(
+      path.join(projectDir, `${agentId}.json`),
+      JSON.stringify({
+        id: agentId,
+        provider: "agy",
+        cwd: "/tmp/project",
+        createdAt: "2025-01-01T00:00:00.000Z",
+        updatedAt: "2025-01-01T00:00:00.000Z",
+        persistence: {
+          provider: "agy",
+          sessionId: "native-legacy",
+          metadata: {
+            rewoundTimelinePrefix: [{ type: "unexpected_legacy_item" }],
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    const reloaded = new AgentStorage(storagePath, logger);
+    const loaded = await reloaded.get(agentId);
+    expect(loaded?.id).toBe(agentId);
+    expect(loaded?.persistence?.sessionId).toBe("native-legacy");
   });
 });

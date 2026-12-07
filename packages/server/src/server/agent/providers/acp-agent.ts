@@ -4,6 +4,7 @@ import { LRUCache } from "lru-cache";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import fs from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -942,7 +943,7 @@ export class ACPAgentClient implements AgentClient {
       provider: this.provider,
       cwd,
     };
-    const session = this.createSessionInstance(mergedConfig, {
+    const session = await this.createResumedSessionInstance(mergedConfig, {
       provider: this.provider,
       logger: this.logger,
       runtimeSettings: this.runtimeSettings,
@@ -975,6 +976,13 @@ export class ACPAgentClient implements AgentClient {
       cwd,
       launchContext,
     );
+  }
+
+  protected async createResumedSessionInstance(
+    config: AgentSessionConfig,
+    options: ACPAgentSessionOptions,
+  ): Promise<ACPAgentSession> {
+    return this.createSessionInstance(config, options);
   }
 
   protected createSessionInstance(
@@ -1504,7 +1512,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   readonly provider: string;
   readonly capabilities: AgentCapabilityFlags;
 
-  private readonly logger: Logger;
+  protected readonly logger: Logger;
   private readonly runtimeSettings?: ProviderRuntimeSettings;
   private readonly defaultCommand: [string, ...string[]];
   private readonly defaultBinary?: string | ProviderLaunchDefault;
@@ -1542,6 +1550,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   private pendingUserMessage: PendingUserMessage | null = null;
   private submittedUserMessageTurnId: string | null = null;
   private readonly toolCalls = new Map<string, ACPToolSnapshot>();
+  private readonly lastToolTimelineByCallId = new Map<string, ToolCallTimelineItem>();
   private readonly terminalEntries = new Map<string, TerminalEntry>();
   private persistedHistory: AgentTimelineItem[] = [];
   private readonly initialHandle?: AgentPersistenceHandle;
@@ -1648,6 +1657,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       );
       this.sessionId = next.sessionId;
       this.toolCalls.clear();
+      this.lastToolTimelineByCallId.clear();
       this.fallbackAssistantMessageId = null;
       this.pendingUserMessage = null;
       this.currentTurnUsage = undefined;
@@ -3024,8 +3034,13 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     if (this.toolSnapshotTransformer) {
       snapshot = this.toolSnapshotTransformer(snapshot);
     }
+    const item = mapToolSnapshotToTimeline(snapshot, this.terminalEntries);
+    const last = this.lastToolTimelineByCallId.get(toolCallId);
+    if (last && last.status !== "running" && item.status === "running") return [];
     this.toolCalls.set(toolCallId, snapshot);
-    return [this.wrapTimeline(mapToolSnapshotToTimeline(snapshot, this.terminalEntries))];
+    if (isDeepStrictEqual(last, item)) return [];
+    this.lastToolTimelineByCallId.set(toolCallId, item);
+    return [this.wrapTimeline(item)];
   }
 
   private createMessageTimelineItem(

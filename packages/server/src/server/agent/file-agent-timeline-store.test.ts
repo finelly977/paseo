@@ -1,7 +1,8 @@
-import { mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { promises as fs } from "node:fs";
+import { appendFile, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { writeJsonFileAtomic } from "../atomic-file.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
@@ -11,8 +12,23 @@ import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
 
 const user = (text: string) => ({ type: "user_message" as const, text });
 
+const directories: string[] = [];
+const timestamp = "2026-01-01T00:00:00.000Z";
+const userRow = (seq: number): AgentTimelineRow => ({ seq, timestamp, item: user(String(seq)) });
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await Promise.all(directories.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
 async function storeDirectory(): Promise<string> {
-  return await mkdtemp(path.join(tmpdir(), "paseo-timeline-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "paseo-timeline-"));
+  directories.push(dir);
+  return dir;
+}
+
+function deltaPath(directory: string, agentId = "agent"): string {
+  return filePath(directory, agentId).replace(/\.json$/, ".delta.jsonl");
 }
 
 function filePath(directory: string, agentId: string): string {
@@ -24,6 +40,230 @@ function document(rows: AgentTimelineRow[], nextSeq: number) {
 }
 
 describe("FileAgentTimelineStore", () => {
+  it("只追加日志，重载后仍可按稀疏序号取页，乱序插入和更新压实基础文件", async () => {
+    const directory = await storeDirectory();
+    const store = new FileAgentTimelineStore(directory);
+    const base = filePath(directory, "agent");
+    const delta = deltaPath(directory);
+    await store.bulkInsert("agent", [userRow(1)]);
+    const original = await readFile(base, "utf8");
+    expect(original).not.toContain("\n");
+    await store.bulkInsert("agent", [userRow(3), userRow(6)]);
+    expect(await readFile(base, "utf8")).toBe(original);
+    expect(
+      (await readFile(delta, "utf8"))
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line).row.seq),
+    ).toEqual([3, 6]);
+    const reopened = new FileAgentTimelineStore(directory);
+    const { epoch } = await reopened.fetchCommitted("agent", { limit: 1 });
+    const page = await reopened.fetchCommitted("agent", {
+      direction: "after",
+      cursor: { epoch, seq: 2 },
+      limit: 1,
+    });
+    expect(page.rows).toEqual([userRow(3)]);
+    Object.assign(page.rows[0].item, { text: "changed" });
+    expect(
+      (
+        await reopened.fetchCommitted("agent", {
+          direction: "before",
+          cursor: { epoch, seq: 6 },
+          limit: 1,
+        })
+      ).rows,
+    ).toEqual([userRow(3)]);
+
+    await reopened.bulkInsert("agent", [userRow(4), userRow(2)]);
+    await expect(readFile(delta, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    await reopened.bulkInsert("agent", [userRow(7)]);
+    await reopened.updateCommittedRow("agent", { ...userRow(7), turnId: "turn-7" });
+    expect(
+      (await new FileAgentTimelineStore(directory).getCommittedRows("agent")).map((row) => [
+        row.seq,
+        row.turnId,
+      ]),
+    ).toEqual([
+      [1, undefined],
+      [2, undefined],
+      [3, undefined],
+      [4, undefined],
+      [6, undefined],
+      [7, "turn-7"],
+    ]);
+    await reopened.bulkInsert("agent", [userRow(8)]);
+    await reopened.deleteAgent("agent");
+    expect(await readdir(directory)).toEqual([]);
+  });
+
+  it.each(["rows", "bytes"])("日志达到 %s 阈值时原子压实", async (threshold) => {
+    const directory = await storeDirectory();
+    const store = new FileAgentTimelineStore(directory);
+    await store.bulkInsert("agent", [userRow(1)]);
+    await store.bulkInsert(
+      "agent",
+      Array.from({ length: 255 }, (_, i) => userRow(i + 2)),
+    );
+    expect(await readdir(directory)).toContain(path.basename(deltaPath(directory)));
+    const last = {
+      ...userRow(257),
+      item: user(threshold === "rows" ? "257" : "a".repeat(2 * 1024 * 1024)),
+    };
+    if (threshold === "bytes") {
+      // 先压实行数，再单独验证一行超过字节阈值。
+      await store.updateCommittedRow("agent", userRow(1));
+    }
+    await store.bulkInsert("agent", [last]);
+    await expect(readFile(deltaPath(directory), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    expect(
+      (await new FileAgentTimelineStore(directory).fetchCommitted("agent", { limit: 1 })).rows,
+    ).toEqual([last]);
+  });
+
+  it("只忽略最后一条未完成日志，重写后不保留残行或撤回前的旧代际", async () => {
+    const directory = await storeDirectory();
+    const store = new FileAgentTimelineStore(directory);
+    await store.bulkInsert("agent", [userRow(1)]);
+    await store.bulkInsert("agent", [userRow(2)]);
+    const delta = deltaPath(directory);
+    const oldLog = await readFile(delta, "utf8");
+    const partial = oldLog.trimEnd().slice(0, -5);
+    await appendFile(delta, partial);
+    const reopened = new FileAgentTimelineStore(directory);
+    expect(await reopened.getCommittedRows("agent")).toEqual([userRow(1), userRow(2)]);
+    await reopened.bulkInsert("agent", [userRow(3)]);
+    await expect(readFile(delta, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+
+    await reopened.bulkInsert("agent", [userRow(4), userRow(5)]);
+    const staleLog = await readFile(delta, "utf8");
+    await reopened.replaceCommittedSnapshot("agent", { rows: [userRow(1)], historyComplete: true });
+    // 模拟基础文件提交后、删除日志前进程退出。
+    await writeFile(delta, staleLog);
+    expect(await new FileAgentTimelineStore(directory).getCommittedRows("agent")).toEqual([
+      userRow(1),
+    ]);
+    await writeFile(delta, partial + "\n");
+    await expect(new FileAgentTimelineStore(directory).getCommittedRows("agent")).rejects.toThrow(
+      SyntaxError,
+    );
+  });
+
+  it("增量按最后一行序号接续，不覆盖基础文件保留的 nextSeq", async () => {
+    const directory = await storeDirectory();
+    await writeJsonFileAtomic(filePath(directory, "agent"), document([userRow(1)], 100));
+    const store = new FileAgentTimelineStore(directory);
+    await store.bulkInsert("agent", [userRow(2), userRow(8)]);
+    expect((await readFile(deltaPath(directory), "utf8")).trimEnd().split("\n")).toHaveLength(2);
+    const reopened = new FileAgentTimelineStore(directory);
+    const { window, rows } = await reopened.fetchCommitted("agent", { limit: 0 });
+    expect(rows).toEqual([userRow(1), userRow(2), userRow(8)]);
+    expect(window.nextSeq).toBe(100);
+  });
+
+  it("追加部分落盘失败时回滚，重试沿用原来的序号", async () => {
+    const directory = await storeDirectory();
+    const store = new FileAgentTimelineStore(directory);
+    await store.bulkInsert("agent", [userRow(1)]);
+    await store.bulkInsert("agent", [userRow(2)]);
+    const delta = deltaPath(directory);
+    const prior = await readFile(delta, "utf8");
+    const originalAppend = fs.appendFile;
+    vi.spyOn(fs, "appendFile").mockImplementationOnce(async (file) => {
+      await originalAppend(file, '{"epoch":');
+      throw new Error("disk full");
+    });
+    await expect(store.bulkInsert("agent", [userRow(3)])).rejects.toThrow("disk full");
+    expect(await readFile(delta, "utf8")).toBe(prior);
+    expect(await store.getLatestCommittedSeq("agent")).toBe(2);
+    await expect(store.appendCommitted("agent", user("saved"))).resolves.toMatchObject({ seq: 3 });
+    expect(await new FileAgentTimelineStore(directory).getLatestCommittedSeq("agent")).toBe(3);
+  });
+
+  it.each([{ maxCachedDocuments: 2 }, { maxCacheBytes: 400 }])(
+    "缓存按 LRU 淘汰空闲文档：%j",
+    async (options) => {
+      const directory = await storeDirectory();
+      const store = new FileAgentTimelineStore(directory, options);
+      await store.bulkInsert("a", [userRow(1)]);
+      await store.bulkInsert("b", [userRow(1)]);
+      await store.getCommittedRows("a");
+      await store.bulkInsert("c", [userRow(1)]);
+      for (const id of ["a", "b", "c"]) {
+        await writeJsonFileAtomic(filePath(directory, id), document([userRow(9)], 10));
+      }
+      expect(await store.getLatestCommittedSeq("c")).toBe(1);
+      expect(await store.getLatestCommittedSeq("a")).toBe(1);
+      expect(await store.getLatestCommittedSeq("b")).toBe(9);
+    },
+  );
+
+  it("LRU 超限时不淘汰正在写入的文档，并在写入完成后恢复上限", async () => {
+    const directory = await storeDirectory();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const aFile = filePath(directory, "a");
+    const store = new FileAgentTimelineStore(directory, {
+      maxCachedDocuments: 1,
+      writeJson: async (file, value) => {
+        if (file === aFile) {
+          entered.resolve();
+          await release.promise;
+        }
+        await writeJsonFileAtomic(file, value);
+      },
+    });
+    const write = store.bulkInsert("a", [userRow(1)]);
+    try {
+      await entered.promise;
+      await store.bulkInsert("b", [userRow(1)]);
+      await writeJsonFileAtomic(aFile, document([userRow(9)], 10));
+      // 即使磁盘文件变化，仍读取写入开始时的已提交视图，而不会淘汰并重载。
+      expect(await store.getLatestCommittedSeq("a")).toBe(0);
+    } finally {
+      release.resolve();
+      await write;
+    }
+    await writeJsonFileAtomic(filePath(directory, "b"), document([userRow(9)], 10));
+    expect(await store.getLatestCommittedSeq("b")).toBe(9);
+  });
+
+  it("加载时异步清理完全重复的工具记录，不重新编号或截断文件编辑内容", async () => {
+    const directory = await storeDirectory();
+    const item: AgentTimelineRow["item"] = {
+      type: "tool_call",
+      callId: "edit-1",
+      name: "edit",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "edit",
+        filePath: "a.ts",
+        oldString: "old".repeat(20_000),
+        newString: "new".repeat(20_000),
+      },
+    };
+    const duplicates: AgentTimelineRow[] = Array.from({ length: 17 }, (_, i) => ({
+      seq: i + 2,
+      timestamp: new Date(0).toISOString(),
+      item,
+    }));
+    const running: AgentTimelineRow = { seq: 1, timestamp, item: { ...item, status: "running" } };
+    const preferred = { seq: 22, timestamp, turnId: "turn", item };
+    const base = filePath(directory, "agent");
+    await writeJsonFileAtomic(base, document([running, ...duplicates, preferred], 30));
+    const store = new FileAgentTimelineStore(directory);
+    const window = await store.fetchCommitted("agent", { limit: 0 });
+    expect(window.rows).toEqual([running, preferred]);
+    expect(window.window.nextSeq).toBe(30);
+    await store.release("agent"); // 等待异步压实经过同一写入队列。
+    expect(JSON.parse(await readFile(base, "utf8"))).toMatchObject({
+      nextSeq: 30,
+      rows: [running, preferred],
+    });
+    await expect(store.appendCommitted("agent", user("later"))).resolves.toMatchObject({ seq: 30 });
+  });
+
   it("释放等待在途写入完成后再清除文档缓存", async () => {
     const directory = await storeDirectory();
     const held = Promise.withResolvers<void>();

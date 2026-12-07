@@ -50,6 +50,7 @@ import { runGitCommand } from "../utils/run-git-command.js";
 import { branchNameFromRef } from "../utils/worktree-metadata.js";
 import { listPaseoWorktrees, type PaseoWorktreeInfo } from "../utils/worktree.js";
 import { READ_ONLY_GIT_ENV } from "./checkout-git-utils.js";
+import { resolveGitIgnoredDirectories } from "./git-ignored-directories.js";
 import { classifyGitMetadataPath, getPrunedGitMetadataPaths } from "./git-metadata-event-rules.js";
 import {
   fetchWorkspaceGitRemote,
@@ -77,7 +78,7 @@ const FETCH_METADATA_ECHO_TTL_MS = 5_000;
 export const WORKSPACE_GIT_OBSERVATION_REENSURE_INTERVAL_MS = 60_000;
 const FORGE_PR_STATUS_POLL_FAST_INTERVAL_MS = 20_000;
 const FORGE_PR_STATUS_POLL_SLOW_INTERVAL_MS = 120_000;
-const FORGE_PR_STATUS_POLL_ERROR_BACKOFF_CAP_MS = 300_000;
+const FORGE_PR_STATUS_POLL_ERROR_BACKOFF_CAP_MS = 1_800_000;
 const DEGRADED_GIT_POLL_INTERVAL_MS = 5_000;
 // Keep whole workspace pipelines below the lower-level Git process pool so daemon control work
 // retains subprocess and event-loop headroom during large workspace reconciliation bursts.
@@ -2646,30 +2647,15 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
   }
 
   private async loadIgnoredDirs(rootPath: string): Promise<Set<string>> {
-    const ignored = new Set<string>();
     try {
-      const result = await this.deps.runGitCommand(
-        ["ls-files", "-o", "-i", "--directory", "--exclude-standard"],
-        { cwd: rootPath, env: READ_ONLY_GIT_ENV },
-      );
-      for (const raw of result.stdout.split("\n")) {
-        if (!raw.endsWith("/")) {
-          continue;
-        }
-        const rel = raw.replace(/\/+$/, "");
-        if (!rel) {
-          continue;
-        }
-        ignored.add(resolve(rootPath, rel));
-      }
+      return new Set(await resolveGitIgnoredDirectories(rootPath, this.deps.runGitCommand));
     } catch (error) {
       this.logger.debug(
         { err: error, rootPath },
         "Failed to load gitignore directories; falling back to name-based skip only",
       );
+      return new Set();
     }
-
-    return ignored;
   }
 
   private async refreshWorkspaceTarget(
@@ -3658,7 +3644,7 @@ function forgeFactsKey(facts: CheckoutSnapshotFacts): string {
   return JSON.stringify([facts.remoteUrl, facts.currentBranch, facts.pullRequestLookupTarget]);
 }
 
-function computeGenericForgeNextInterval(
+export function computeGenericForgeNextInterval(
   status: WorkspaceGitRuntimeSnapshot["forge"]["pullRequest"],
   consecutiveErrors: number,
 ): number {

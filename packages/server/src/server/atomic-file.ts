@@ -23,3 +23,12 @@ export async function writeFileAtomic(
 export async function writeJsonFileAtomic(filePath: string, value: unknown): Promise<void> {
   await writeFileAtomic(filePath, JSON.stringify(value, null, 2));
 }
+
+export async function writeCompactJsonFileAtomic(
+  filePath: string,
+  value: unknown,
+): Promise<number> {
+  const json = JSON.stringify(value);
+  await writeFileAtomic(filePath, json);
+  return Buffer.byteLength(json);
+}

@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { AgentTimelineItemPayloadSchema } from "@getpaseo/protocol/messages";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -15,6 +14,7 @@ import {
 import { createRealpathAwarePathMatcher } from "../../../utils/path.js";
 import type {
   AgentCapabilityFlags,
+  AgentMetadata,
   AgentPermissionResponse,
   AgentPersistenceHandle,
   AgentPromptInput,
@@ -31,6 +31,16 @@ import {
   type ProviderRuntimeSettings,
 } from "../provider-launch-config.js";
 import { composeSystemPromptParts } from "../system-prompt.js";
+import { deduplicateToolItems } from "../tool-snapshot-dedup.js";
+import {
+  AgyPrefixRefSchema,
+  migrateAgyPrefix,
+  parseAgyPrefix,
+  readAgyPrefix,
+  removeAgyPrefix,
+  writeAgyPrefix,
+  withoutAgyPrefix,
+} from "./agy-rewind-prefix-store.js";
 import {
   ACPAgentClient,
   ACPAgentSession,
@@ -147,12 +157,15 @@ type AgyModeWriteContext = Omit<ACPProviderModeWriterContext, "connection" | "lo
 
 interface AgyACPAgentClientOptions {
   logger: Logger;
+  rewindPrefixDir?: string;
   runtimeSettings?: ProviderRuntimeSettings;
   retryGraceTimeoutMs?: number;
   continuationIdleTimeoutMs?: number;
 }
 
 export interface AgyACPAgentSessionOptions extends ACPAgentSessionOptions {
+  rewindPrefixDir?: string;
+  initialRewindPrefix?: AgentTimelineItem[];
   retryGraceTimeoutMs?: number;
   continuationIdleTimeoutMs?: number;
 }
@@ -470,6 +483,9 @@ function buildRewindContext(prefix: AgentTimelineItem[]): string | undefined {
 export class AgyACPAgentSession extends ACPAgentSession {
   private timeline: AgentTimelineItem[];
   private prefix: AgentTimelineItem[];
+  private prefixRef?: string;
+  private readonly rewindPrefixDir?: string;
+  private readonly managedByAgentStorage: boolean;
   private rewindContext?: string;
   private nativeUserIds: string[];
   private userOrdinal = 0;
@@ -488,7 +504,7 @@ export class AgyACPAgentSession extends ACPAgentSession {
 
   constructor(config: AgentSessionConfig, options: AgyACPAgentSessionOptions) {
     const modeState: AgyModeState = { allowAllActive: false };
-    super(config, {
+    super(withoutAgyPrefix(config), {
       ...options,
       clientCapabilities: { ...options.clientCapabilities, elicitation: { form: {} } },
       buildNewSessionMeta: buildAgyNewSessionMeta,
@@ -499,10 +515,15 @@ export class AgyACPAgentSession extends ACPAgentSession {
       providerModeWriter: (context) => writeAgyMode(context, modeState),
     });
     const metadata = options.handle?.metadata;
+    this.rewindPrefixDir = options.rewindPrefixDir;
+    this.managedByAgentStorage = options.agentId !== undefined;
+    this.prefixRef = AgyPrefixRefSchema.optional().parse(metadata?.rewoundTimelinePrefixRef);
+    // COMPAT(agy-inline-rewind-prefix): added in v0.2.5 (2026-12-07), remove after 2027-06-07.
     this.prefix =
-      metadata?.rewoundTimelinePrefix === undefined
+      options.initialRewindPrefix ??
+      (metadata?.rewoundTimelinePrefix === undefined
         ? []
-        : z.array(AgentTimelineItemPayloadSchema).parse(metadata.rewoundTimelinePrefix);
+        : parseAgyPrefix(metadata.rewoundTimelinePrefix));
     this.timeline = [...this.prefix];
     this.rewindContext = buildRewindContext(this.prefix);
     this.nativeUserIds =
@@ -542,12 +563,17 @@ export class AgyACPAgentSession extends ACPAgentSession {
   override describePersistence(): AgentPersistenceHandle | null {
     const handle = super.describePersistence();
     if (!handle) return null;
+    let prefixMetadata: AgentMetadata;
+    if (this.rewindPrefixDir) {
+      prefixMetadata = this.prefixRef ? { rewoundTimelinePrefixRef: this.prefixRef } : {};
+    } else {
+      prefixMetadata = { rewoundTimelinePrefix: this.prefix, rewoundContext: this.rewindContext };
+    }
     return {
       ...handle,
       metadata: {
         ...handle.metadata,
-        rewoundTimelinePrefix: this.prefix,
-        rewoundContext: this.rewindContext,
+        ...prefixMetadata,
         agyUserMessageIds: [...this.nativeUserIds],
       },
     };
@@ -571,11 +597,21 @@ export class AgyACPAgentSession extends ACPAgentSession {
         (item.messageId === messageId || item.clientMessageId === messageId),
     );
     if (index === -1) throw new Error(`找不到要撤回的用户消息：${messageId}`);
-    const kept = this.timeline.slice(0, index);
+    const kept = deduplicateToolItems(this.timeline.slice(0, index));
     const context = buildRewindContext(kept);
     this.rewinding = true;
+    const dir = this.rewindPrefixDir;
+    const oldRef = this.prefixRef;
+    let newRef: string | undefined;
     try {
-      await this.replaceNativeSession(buildAgyNewSessionMeta(this.config, context));
+      if (dir && kept.length > 0) newRef = await writeAgyPrefix(dir, kept);
+      try {
+        await this.replaceNativeSession(buildAgyNewSessionMeta(this.config, context));
+      } catch (error) {
+        if (dir && newRef) await this.cleanupRewindPrefix(dir, newRef);
+        throw error;
+      }
+      this.prefixRef = newRef;
       this.prefix = kept;
       this.timeline = [...kept];
       this.rewindContext = context;
@@ -584,8 +620,18 @@ export class AgyACPAgentSession extends ACPAgentSession {
       const sessionId = this.id;
       if (!sessionId) throw new Error("撤回后未获得新会话标识");
       this.pushEvent({ type: "thread_started", provider: this.provider, sessionId });
+      // 托管会话由 AgentStorage 在新句柄落盘后清理，避免崩溃留下失效的旧句柄。
+      if (dir && oldRef && !this.managedByAgentStorage) await this.cleanupRewindPrefix(dir, oldRef);
     } finally {
       this.rewinding = false;
+    }
+  }
+
+  private async cleanupRewindPrefix(dir: string, ref: string): Promise<void> {
+    try {
+      await removeAgyPrefix(dir, ref);
+    } catch (error) {
+      this.logger.warn({ err: error, ref }, "Failed to clean up Antigravity rewind prefix");
     }
   }
 
@@ -921,6 +967,8 @@ export class AgyACPAgentSession extends ACPAgentSession {
 }
 
 export class AgyACPAgentClient extends ACPAgentClient {
+  private readonly rewindPrefixDir?: string;
+  private readonly rewindLogger: Logger;
   private readonly retryGraceTimeoutMs?: number;
   private readonly continuationIdleTimeoutMs?: number;
 
@@ -955,18 +1003,37 @@ export class AgyACPAgentClient extends ACPAgentClient {
       initialCommandsWaitTimeoutMs: AGY_INITIAL_COMMANDS_WAIT_TIMEOUT_MS,
       capabilities: AGY_CAPABILITIES,
     });
+    this.rewindPrefixDir = options.rewindPrefixDir;
+    this.rewindLogger = options.logger;
     this.retryGraceTimeoutMs = options.retryGraceTimeoutMs;
     this.continuationIdleTimeoutMs = options.continuationIdleTimeoutMs;
   }
 
   protected override createSessionInstance(
     config: AgentSessionConfig,
-    options: ACPAgentSessionOptions,
+    options: AgyACPAgentSessionOptions,
   ): ACPAgentSession {
     return new AgyACPAgentSession(config, {
       ...options,
+      rewindPrefixDir: this.rewindPrefixDir,
       retryGraceTimeoutMs: this.retryGraceTimeoutMs,
       continuationIdleTimeoutMs: this.continuationIdleTimeoutMs,
+    });
+  }
+
+  protected override async createResumedSessionInstance(
+    config: AgentSessionConfig,
+    options: ACPAgentSessionOptions,
+  ): Promise<ACPAgentSession> {
+    const ref = AgyPrefixRefSchema.optional().parse(
+      options.handle?.metadata?.rewoundTimelinePrefixRef,
+    );
+    if (!ref) return this.createSessionInstance(config, options);
+    if (!this.rewindPrefixDir)
+      throw new Error("Antigravity rewind prefix directory is required to resume this session");
+    return this.createSessionInstance(config, {
+      ...options,
+      initialRewindPrefix: await readAgyPrefix(this.rewindPrefixDir, ref),
     });
   }
 
@@ -1004,6 +1071,28 @@ export class AgyACPAgentClient extends ACPAgentClient {
     const normalizedOverrides = overrides?.cwd
       ? { ...overrides, cwd: normalizeAgyPath(overrides.cwd) }
       : overrides;
+    const dir = this.rewindPrefixDir;
+    // COMPAT(agy-inline-rewind-prefix): added in v0.2.5 (2026-12-07), remove after 2027-06-07.
+    if (dir && normalizedHandleMetadata?.rewoundTimelinePrefix !== undefined) {
+      const migrated = await migrateAgyPrefix(dir, normalizedHandleMetadata);
+      try {
+        return await super.resumeSession(
+          { ...handle, metadata: migrated.metadata },
+          normalizedOverrides,
+          launchContext,
+        );
+      } catch (error) {
+        if (migrated.ref) {
+          await removeAgyPrefix(dir, migrated.ref).catch((cleanupError) => {
+            this.rewindLogger.warn(
+              { err: cleanupError, ref: migrated.ref },
+              "Failed to clean up Antigravity rewind prefix",
+            );
+          });
+        }
+        throw error;
+      }
+    }
     return super.resumeSession(
       { ...handle, metadata: normalizedHandleMetadata },
       normalizedOverrides,

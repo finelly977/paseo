@@ -382,10 +382,16 @@ function sanitizePendingPermissions(
 function toPublicPersistenceHandle(
   handle: AgentPersistenceHandle | null,
 ): AgentPersistenceHandle | null {
-  if (!handle?.metadata || !Object.hasOwn(handle.metadata, "rewoundTimelinePrefix"))
+  if (
+    !handle?.metadata ||
+    (!Object.hasOwn(handle.metadata, "agyUserMessageIds") &&
+      !Object.hasOwn(handle.metadata, "rewoundTimelinePrefix") &&
+      !Object.hasOwn(handle.metadata, "rewoundTimelinePrefixRef"))
+  )
     return sanitizePersistenceHandle(handle);
   const metadata = { ...handle.metadata };
   delete metadata.rewoundTimelinePrefix;
+  delete metadata.rewoundTimelinePrefixRef;
   delete metadata.rewoundContext;
   delete metadata.agyUserMessageIds;
   return sanitizePersistenceHandle({ ...handle, metadata });

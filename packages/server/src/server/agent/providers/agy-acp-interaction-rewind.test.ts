@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   AgentSideConnection,
   ClientSideConnection,
@@ -14,6 +17,7 @@ import type {
   AgentTimelineItem,
 } from "../agent-sdk-types.js";
 import { AgyACPAgentClient, AgyACPAgentSession } from "./agy-acp-agent.js";
+import { readAgyPrefix, writeAgyPrefix } from "./agy-rewind-prefix-store.js";
 
 const config = {
   provider: "agy",
@@ -30,6 +34,8 @@ function harness(
   handle?: AgentPersistenceHandle,
   replay: SessionUpdate[] = [],
   rejectRebuild = false,
+  rewindPrefixDir?: string,
+  initialRewindPrefix?: AgentTimelineItem[],
 ) {
   const c2a = new TransformStream<Uint8Array, Uint8Array>();
   const a2c = new TransformStream<Uint8Array, Uint8Array>();
@@ -127,6 +133,8 @@ function harness(
   const session = new Session(config, {
     provider: "agy",
     handle,
+    rewindPrefixDir,
+    initialRewindPrefix,
     logger: createTestLogger(),
     defaultModes: [],
     capabilities: caps,
@@ -373,6 +381,70 @@ describe("Antigravity 对话撤回", () => {
     expect(await history(session)).toHaveLength(2);
     await expect(session.startTurn("新消息")).rejects.toThrow("closed");
   });
+  it("替换失败只清理未生效的 sidecar，并保留旧引用", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "paseo-agy-prefix-"));
+    try {
+      const existing: AgentTimelineItem[] = [
+        { type: "user_message", messageId: "existing", text: "原前缀" },
+      ];
+      const ref = await writeAgyPrefix(dir, existing);
+      // 构造时注入已读出的历史，并从空的原生会话开始，确保第二次 session/new 失败。
+      const { session } = harness(
+        {
+          provider: "agy",
+          sessionId: "native-first",
+          metadata: { rewoundTimelinePrefixRef: ref },
+        },
+        [],
+        true,
+        dir,
+        await readAgyPrefix(dir, ref),
+      );
+      await session.initializeNewSession();
+      await session.run("撤回目标", { clientMessageId: "target" });
+      await expect(session.revertConversation({ messageId: "target" })).rejects.toThrow(
+        "撤回未完成",
+      );
+      expect(session.describePersistence()?.metadata?.rewoundTimelinePrefixRef).toBe(ref);
+      expect(await readdir(dir)).toEqual([ref + ".json"]);
+      expect(JSON.parse(await readFile(join(dir, ref + ".json"), "utf8"))).toEqual(existing);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("ACP 工具回放忽略相同快照和终态后的迟到运行状态，保留不同的终态内容", async () => {
+    const call = {
+      sessionUpdate: "tool_call" as const,
+      toolCallId: "edit",
+      kind: "edit" as const,
+      title: "Edit",
+      status: "in_progress" as const,
+    };
+    const complete = {
+      sessionUpdate: "tool_call_update" as const,
+      toolCallId: "edit",
+      status: "completed" as const,
+      content: [{ type: "diff" as const, path: "a.txt", oldText: "before", newText: "after" }],
+    };
+    const { session } = harness({ provider: "agy", sessionId: "imported" }, [
+      call,
+      call,
+      complete,
+      complete,
+      { ...call, sessionUpdate: "tool_call_update" },
+      { ...complete, content: [{ ...complete.content[0], newText: "latest" }] },
+    ]);
+    await session.initializeResumedSession();
+    const tools = (await history(session)).filter((item) => item.type === "tool_call");
+    expect(tools.map((item) => item.status)).toEqual(["running", "completed", "completed"]);
+    expect(tools.slice(1).map((item) => item.detail)).toMatchObject([
+      { type: "edit", oldString: "before", newString: "after" },
+      { type: "edit", oldString: "before", newString: "latest" },
+    ]);
+    await session.close();
+  });
+
   it("导入历史未附 messageId 时生成稳定且不重复的定位符", async () => {
     const replay: SessionUpdate[] = ["A", "B"].flatMap(
       (text) =>

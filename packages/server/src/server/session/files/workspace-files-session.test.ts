@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -42,6 +42,7 @@ function makeSubsystem(
     hasBinaryChannel?: boolean;
     emitBinary?: (frame: Uint8Array) => Promise<void> | void;
     directoryObserver?: FileObserver;
+    resolveIgnoredDirectories?: (cwd: string) => Promise<string[]>;
   } = {},
 ) {
   const emitted: SessionOutboundMessage[] = [];
@@ -62,6 +63,7 @@ function makeSubsystem(
     paseoHome,
     logger: pino({ level: "silent" }),
     directoryObserver: options.directoryObserver,
+    resolveIgnoredDirectories: options.resolveIgnoredDirectories ?? (async () => []),
   });
   return {
     subsystem,
@@ -79,10 +81,18 @@ class TestDirectoryObserver implements FileObserver {
   unsubscribeCount = 0;
   closeCount = 0;
 
-  async subscribe(_directory: string, callback: FileObserverCallback) {
+  ignore?: string[];
+  readonly updateIgnore = vi.fn(async (_ignore: string[]) => undefined);
+
+  async subscribe(
+    _directory: string,
+    callback: FileObserverCallback,
+    options?: { ignore?: string[] },
+  ) {
     this.callback = callback;
+    this.ignore = options?.ignore;
     return {
-      updateIgnore: async () => {},
+      updateIgnore: this.updateIgnore,
       unsubscribe: async () => {
         this.unsubscribeCount += 1;
       },
@@ -133,6 +143,83 @@ function uploadFrame(args: Parameters<typeof encodeFileTransferFrame>[0]): FileT
 }
 
 describe("WorkspaceFilesSession", () => {
+  test("跳过 Git 忽略目录，但手动展开时仍能浏览；合并在途规则刷新", async () => {
+    const cwd = makeDir("workspace-ignore-");
+    const ignored = join(cwd, "build cache");
+    mkdirSync(ignored);
+    writeFileSync(join(ignored, "output.txt"), "generated");
+    const directoryObserver = new TestDirectoryObserver();
+    const pending = Promise.withResolvers<string[]>();
+    const updated = join(cwd, "out");
+    const resolveIgnoredDirectories = vi
+      .fn(async () => [ignored])
+      .mockResolvedValueOnce([ignored, join(cwd, "node_modules")])
+      .mockImplementationOnce(() => pending.promise)
+      .mockResolvedValueOnce([updated]);
+    const { subsystem, emitted } = makeSubsystem({ directoryObserver, resolveIgnoredDirectories });
+    const base = [join(cwd, ".git"), join(cwd, "node_modules")];
+    await subsystem.handleDirectorySubscribeRequest({
+      type: "fs.directory.subscribe.request",
+      cwd,
+      subscriptionId: "dir",
+      requestId: "subscribe",
+    });
+    expect(directoryObserver.ignore).toEqual([...base, ignored]);
+    await subsystem.handleFileExplorerRequest({
+      type: "file_explorer_request",
+      cwd,
+      path: "build cache",
+      mode: "list",
+      requestId: "expand",
+    });
+    expect(emitted.at(-1)).toMatchObject({
+      type: "file_explorer_response",
+      payload: {
+        error: null,
+        directory: { entries: [expect.objectContaining({ name: "output.txt" })] },
+      },
+    });
+
+    const change: FileChange = { type: "update", path: join(cwd, ".gitignore") };
+    directoryObserver.emit([change]);
+    directoryObserver.emit([change]);
+    directoryObserver.emit([change]);
+    expect(resolveIgnoredDirectories).toHaveBeenCalledTimes(2);
+    pending.resolve([ignored]);
+    await vi.waitFor(() => expect(directoryObserver.updateIgnore).toHaveBeenCalledTimes(2));
+    expect(resolveIgnoredDirectories).toHaveBeenCalledTimes(3);
+    expect(directoryObserver.updateIgnore).toHaveBeenLastCalledWith([...base, updated]);
+    await subsystem.dispose();
+  });
+
+  test("取消订阅后，已在途的忽略规则不应用到已关闭的观察器", async () => {
+    const cwd = makeDir("workspace-ignore-cancel-");
+    const directoryObserver = new TestDirectoryObserver();
+    const pending = Promise.withResolvers<string[]>();
+    const resolveIgnoredDirectories = vi
+      .fn(() => pending.promise)
+      .mockRejectedValueOnce(new Error("not a git repo"));
+    const { subsystem } = makeSubsystem({ directoryObserver, resolveIgnoredDirectories });
+    await subsystem.handleDirectorySubscribeRequest({
+      type: "fs.directory.subscribe.request",
+      cwd,
+      subscriptionId: "dir",
+      requestId: "subscribe",
+    });
+    expect(directoryObserver.ignore).toEqual([join(cwd, ".git"), join(cwd, "node_modules")]);
+    directoryObserver.emit([{ type: "update", path: join(cwd, ".gitignore") }]);
+    expect(resolveIgnoredDirectories).toHaveBeenCalledTimes(2);
+    await subsystem.handleDirectoryUnsubscribeRequest({
+      type: "fs.directory.unsubscribe.request",
+      subscriptionId: "dir",
+      requestId: "unsubscribe",
+    });
+    pending.resolve([join(cwd, "out")]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(directoryObserver.updateIgnore).not.toHaveBeenCalled();
+    await subsystem.dispose();
+  });
+
   test("batches directory changes and stops updates after unsubscribe", async () => {
     vi.useFakeTimers();
     const cwd = makeDir("workspace-directory-observation-");

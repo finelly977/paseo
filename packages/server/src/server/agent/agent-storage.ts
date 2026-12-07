@@ -4,6 +4,11 @@ import { z } from "zod";
 import type { Logger } from "pino";
 
 import { writeJsonFileAtomic } from "../atomic-file.js";
+import {
+  AgyPrefixRefSchema,
+  migrateAgyPrefix,
+  removeAgyPrefix,
+} from "./providers/agy-rewind-prefix-store.js";
 import { AgentFeatureSchema, AgentStatusSchema } from "../messages.js";
 import { toStoredAgentRecord } from "./agent-projections.js";
 import type { ManagedAgent } from "./agent-manager.js";
@@ -114,7 +119,11 @@ export class AgentStorage {
   private loadPromise: Promise<StoredAgentRecord[]> | null = null;
   private logger: Logger;
 
-  constructor(baseDir: string, logger: Logger) {
+  constructor(
+    baseDir: string,
+    logger: Logger,
+    private readonly rewindPrefixDir = path.join(path.dirname(baseDir), "agy-rewind-prefixes"),
+  ) {
     this.baseDir = baseDir;
     this.logger = logger.child({ module: "agent", component: "agent-storage" });
   }
@@ -183,14 +192,20 @@ export class AgentStorage {
     const nextPath = this.buildRecordPath(record);
     const previousPath = this.pathById.get(agentId);
 
-    await writeJsonFileAtomic(nextPath, record);
+    const previousRef = this.cache.get(agentId)?.persistence?.metadata?.rewoundTimelinePrefixRef;
+    record = await this.persistRecordFile(nextPath, record);
     this.addIndexedPath(agentId, nextPath);
 
     if (previousPath && previousPath !== nextPath) {
       try {
         await fs.unlink(previousPath);
-      } catch {
-        // ignore cleanup errors
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          this.logger.warn(
+            { err: error, agentId, filePath: previousPath },
+            "Failed to remove previous agent record file",
+          );
+        }
       }
       this.removeIndexedPath(agentId, previousPath);
     }
@@ -198,6 +213,42 @@ export class AgentStorage {
     this.cache.set(agentId, record);
     this.indexOwner(record);
     this.pathById.set(agentId, nextPath);
+    if (
+      previousRef !== undefined &&
+      previousRef !== record.persistence?.metadata?.rewoundTimelinePrefixRef
+    ) {
+      await this.cleanupRewindPrefix(previousRef);
+    }
+  }
+
+  private async persistRecordFile(
+    filePath: string,
+    record: StoredAgentRecord,
+  ): Promise<StoredAgentRecord> {
+    const persistence = record.persistence;
+    // COMPAT(agy-inline-rewind-prefix): added in v0.2.5 (2026-12-07), remove after 2027-06-07.
+    if (!persistence?.metadata || persistence.metadata.rewoundTimelinePrefix === undefined) {
+      await writeJsonFileAtomic(filePath, record);
+      return record;
+    }
+
+    const { metadata, ref } = await migrateAgyPrefix(this.rewindPrefixDir, persistence.metadata);
+    const migrated = { ...record, persistence: { ...persistence, metadata } };
+    try {
+      await writeJsonFileAtomic(filePath, migrated);
+      return migrated;
+    } catch (error) {
+      if (ref) await this.cleanupRewindPrefix(ref);
+      throw error;
+    }
+  }
+
+  private async cleanupRewindPrefix(value: unknown): Promise<void> {
+    try {
+      await removeAgyPrefix(this.rewindPrefixDir, AgyPrefixRefSchema.parse(value));
+    } catch (error) {
+      this.logger.warn({ err: error }, "Failed to remove Antigravity rewind prefix");
+    }
   }
 
   beginDelete(agentId: string): void {
@@ -209,22 +260,20 @@ export class AgentStorage {
     this.beginDelete(agentId);
     await (this.pendingWrites.get(agentId) ?? Promise.resolve());
     const paths = Array.from(this.pathsById.get(agentId) ?? []);
-    await Promise.all(
+    const removed = await Promise.all(
       paths.map(async (filePath) => {
         try {
-          await fs.unlink(filePath);
+          await fs.rm(filePath, { force: true });
+          return true;
         } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code && code !== "ENOENT") {
-            this.logger.warn(
-              { err: error, agentId, filePath },
-              "Failed to remove agent record file",
-            );
-          }
+          this.logger.warn({ err: error, agentId, filePath }, "Failed to remove agent record file");
+          return false;
         }
       }),
     );
 
+    const ref = this.cache.get(agentId)?.persistence?.metadata?.rewoundTimelinePrefixRef;
+    if (ref !== undefined && removed.every(Boolean)) await this.cleanupRewindPrefix(ref);
     this.cache.delete(agentId);
     this.removeOwnerIndex(agentId);
     this.pathById.delete(agentId);
@@ -390,7 +439,20 @@ export class AgentStorage {
     try {
       const content = await fs.readFile(filePath, "utf8");
       const parsed = JSON.parse(content);
-      return parseStoredAgentRecord(parsed);
+      const record = parseStoredAgentRecord(parsed);
+      // COMPAT(agy-inline-rewind-prefix): added in v0.2.5 (2026-12-07), remove after 2027-06-07.
+      if (record.persistence?.metadata?.rewoundTimelinePrefix === undefined) {
+        return record;
+      }
+      try {
+        return await this.persistRecordFile(filePath, record);
+      } catch (migrationError) {
+        this.logger.warn(
+          { err: migrationError, filePath, agentId: record.id },
+          "Failed to externalize legacy Antigravity rewind prefix on load; keeping original record",
+        );
+        return record;
+      }
     } catch (error) {
       this.logger.error({ err: error, filePath }, "Skipping invalid agent record");
       return null;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,12 +11,13 @@ import {
 
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import { ensureAgentLoaded } from "../agent-loading.js";
+import { buildStoredAgentPayload } from "../agent-projections.js";
 import { AgentManager } from "../agent-manager.js";
 import { AgentStorage } from "../agent-storage.js";
 import { FileAgentTimelineStore } from "../file-agent-timeline-store.js";
 import type { AgentClient, AgentSession, AgentSessionConfig } from "../agent-sdk-types.js";
 import type { AgentTimelineRow } from "../agent-timeline-store-types.js";
-import type { ACPAgentSessionOptions } from "../providers/acp-agent.js";
+import type { AgyACPAgentSessionOptions } from "../providers/agy-acp-agent.js";
 import { AgyACPAgentClient, AgyACPAgentSession } from "../providers/agy-acp-agent.js";
 import type { RewindMode } from "./rewind.js";
 import { FakeRewindSession, REWIND_TEST_CAPABILITIES } from "./test-rewind-session.js";
@@ -125,6 +126,7 @@ class RewindACPSession extends AgyACPAgentSession {
 }
 
 function openRewindTestManager(directory: string) {
+  const rewindPrefixDir = join(directory, "agy-rewind-prefixes");
   class Client extends AgyACPAgentClient {
     override async isAvailable() {
       return true;
@@ -134,16 +136,16 @@ function openRewindTestManager(directory: string) {
     }
     protected override createSessionInstance(
       config: AgentSessionConfig,
-      options: ACPAgentSessionOptions,
+      options: AgyACPAgentSessionOptions,
     ) {
-      return new RewindACPSession(config, options);
+      return new RewindACPSession(config, { ...options, rewindPrefixDir });
     }
   }
   const logger = createTestLogger();
   const agentStorage = new AgentStorage(join(directory, "agents"), logger);
   const durableTimelineStore = new FileAgentTimelineStore(join(directory, "agent-timelines"));
   const agentManager = new AgentManager({
-    clients: { agy: new Client({ logger }) },
+    clients: { agy: new Client({ logger, rewindPrefixDir }) },
     registry: agentStorage,
     durableTimelineStore,
     logger,
@@ -220,13 +222,36 @@ describe("AgentManager rewind", () => {
             sessionId: "native-rewound",
             metadata: {
               cwd: directory,
-              rewoundTimelinePrefix: prefix,
               agyUserMessageIds: [],
             },
           },
         };
         expect(snapshot).toMatchObject(expected);
         expect(restored).toMatchObject(expected);
+        if (!snapshot) throw new Error("未恢复智能体记录");
+        expect(buildStoredAgentPayload(snapshot, ["agy"]).persistence?.metadata).not.toHaveProperty(
+          "rewoundTimelinePrefixRef",
+        );
+        const metadata = snapshot.persistence?.metadata;
+        expect(metadata).not.toHaveProperty("rewoundTimelinePrefix");
+        const agentsDir = join(directory, "agents");
+        const [project] = await readdir(agentsDir);
+        const raw = await readFile(join(agentsDir, project, id + ".json"), "utf8");
+        expect(raw).not.toContain('"rewoundTimelinePrefix"');
+        const ref = metadata?.rewoundTimelinePrefixRef;
+        if (retained !== 0) {
+          expect(metadata, raw).toHaveProperty("rewoundTimelinePrefixRef", expect.any(String));
+          const sidecar = join(directory, "agy-rewind-prefixes", String(ref) + ".json");
+          expect(JSON.parse(await readFile(sidecar, "utf8"))).toEqual(prefix);
+          expect(restored.persistence?.metadata?.rewoundTimelinePrefixRef).toBe(ref);
+          await restarted.agentManager.rewind(id, "first", "conversation");
+          await expect(readFile(sidecar, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+          expect((await restarted.agentStorage.get(id))?.persistence?.metadata).not.toHaveProperty(
+            "rewoundTimelinePrefixRef",
+          );
+        } else {
+          expect(metadata).not.toHaveProperty("rewoundTimelinePrefixRef");
+        }
       } finally {
         try {
           if (restarted?.agentManager.getAgent(id)) await restarted.agentManager.closeAgent(id);

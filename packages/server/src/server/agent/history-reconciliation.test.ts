@@ -1,6 +1,11 @@
 import { describe, expect, test } from "vitest";
 
 import { InMemoryAgentTimelineStore } from "./agent-timeline-store.js";
+import {
+  deduplicateIdenticalToolCallRows,
+  UNKNOWN_HISTORY_TIMESTAMP,
+} from "./tool-snapshot-dedup.js";
+import type { ToolCallTimelineItem } from "./agent-sdk-types.js";
 import { reconcileProviderHistory } from "./history-reconciliation.js";
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
 
@@ -17,6 +22,43 @@ const assistant = (text: string, messageId: string) => ({
 });
 
 describe("reconcileProviderHistory", () => {
+  test("工具对账合并相同快照的元数据，不折叠内容不同的同一调用", () => {
+    const first: ToolCallTimelineItem = {
+      type: "tool_call",
+      callId: "call",
+      name: "edit",
+      status: "running",
+      error: null,
+      detail: { type: "edit", filePath: "a" },
+    };
+    const done: ToolCallTimelineItem = { ...first, status: "completed" };
+    const changed: ToolCallTimelineItem = {
+      ...done,
+      detail: { type: "edit", filePath: "a", oldString: "old", newString: "new" },
+    };
+    const ts = "2026-01-01T00:00:00.000Z";
+    const canonical = [
+      { seq: 7, item: first, timestamp: UNKNOWN_HISTORY_TIMESTAMP },
+      { seq: 10, item: done, timestamp: UNKNOWN_HISTORY_TIMESTAMP },
+      { seq: 13, item: done, timestamp: ts, turnId: "completed" },
+      { seq: 17, item: done, timestamp: ts, turnId: "later" },
+      { seq: 18, item: changed, timestamp: ts },
+    ];
+    expect(deduplicateIdenticalToolCallRows(canonical).map((row) => row.seq)).toEqual([7, 13, 18]);
+    const output = reconcileProviderHistory(canonical, [
+      { item: first, timestamp: UNKNOWN_HISTORY_TIMESTAMP, turnId: "first" },
+      { item: first, timestamp: ts },
+      { item: done },
+      { item: done },
+      { item: changed },
+    ]);
+    expect(output).toEqual([
+      { seq: 1, item: first, timestamp: ts, turnId: "first" },
+      { seq: 2, item: done, timestamp: ts, turnId: "completed" },
+      { seq: 3, item: changed, timestamp: ts },
+    ]);
+  });
+
   test("冷恢复后旧客户端消息标识仍能定位到 ACP 回放的用户消息", () => {
     const store = new InMemoryAgentTimelineStore();
     const rows = reconcileProviderHistory(

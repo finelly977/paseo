@@ -356,6 +356,104 @@ describe("ConversationHistoryIndex web rail", () => {
     triggerBandResize(800);
     expect(rail.scrollTop).toBe(600);
   });
+
+  it("保活隐藏时断开 MutationObserver，激活期间合并高频 DOM 变更", () => {
+    vi.useFakeTimers();
+    const OriginalMutationObserver = globalThis.MutationObserver;
+    const observers: Array<{
+      callback: MutationCallback;
+      connected: boolean;
+      disconnectCount: number;
+    }> = [];
+    Object.defineProperty(globalThis, "MutationObserver", {
+      configurable: true,
+      value: class MockMutationObserver {
+        private state: (typeof observers)[number];
+        constructor(callback: MutationCallback) {
+          this.state = { callback, connected: false, disconnectCount: 0 };
+          observers.push(this.state);
+        }
+        observe() {
+          this.state.connected = true;
+        }
+        disconnect() {
+          this.state.connected = false;
+          this.state.disconnectCount += 1;
+        }
+        takeRecords() {
+          return [];
+        }
+      },
+    });
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    const cancelRafSpy = vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => {});
+
+    try {
+      const entries = [entry(0), entry(1)];
+      const renderTree = (active: boolean) => (
+        <RetainedPanelActivity active={active}>
+          <div>
+            <div data-testid="agent-chat-scroll" />
+            <ConversationHistoryIndex entries={entries} viewportRef={EMPTY_VIEWPORT_REF} />
+          </div>
+        </RetainedPanelActivity>
+      );
+
+      act(() => {
+        root?.render(renderTree(true));
+      });
+      triggerBandResize(800);
+      expect(observers).toHaveLength(1);
+      expect(observers[0]?.connected).toBe(true);
+
+      // 先消费首次挂载排队的 rAF
+      const initialRafCount = rafSpy.mock.calls.length;
+      act(() => {
+        for (const cb of rafCallbacks.splice(0)) cb(0);
+      });
+
+      const scrollEl = container?.querySelector('[data-testid="agent-chat-scroll"]');
+      if (!(scrollEl instanceof HTMLElement)) {
+        throw new Error("scrollContainer 未渲染");
+      }
+      const record = { target: scrollEl } as unknown as MutationRecord;
+      // 连续触发 5 次变更，应合并为 1 次延迟后的 rAF，且不反复 cancelAnimationFrame
+      for (let i = 0; i < 5; i += 1) {
+        observers[0]?.callback([record], {} as MutationObserver);
+      }
+      expect(rafSpy.mock.calls.length).toBe(initialRafCount);
+      expect(cancelRafSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(rafSpy.mock.calls.length).toBe(initialRafCount + 1);
+
+      // 切到隐藏保活后断开观察器
+      act(() => {
+        root?.render(renderTree(false));
+      });
+      expect(observers[0]?.connected).toBe(false);
+      expect(observers[0]?.disconnectCount).toBe(1);
+
+      // 重新激活后恢复观察
+      act(() => {
+        root?.render(renderTree(true));
+      });
+      expect(observers).toHaveLength(2);
+      expect(observers[1]?.connected).toBe(true);
+    } finally {
+      Object.defineProperty(globalThis, "MutationObserver", {
+        configurable: true,
+        value: OriginalMutationObserver,
+      });
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("resolveActiveHistoryIndexEntry", () => {

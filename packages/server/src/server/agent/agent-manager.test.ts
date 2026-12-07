@@ -1740,12 +1740,15 @@ test("does not resurrect a deleted pending timeline and permits fresh agent-id r
 test("flush drains a pending durable timeline batch before its scheduler fires", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-durable-flush-"));
   const timelineDirectory = join(workdir, "timelines");
+  const delays: number[] = [];
   const manager = new AgentManager({
     clients: { codex: new TestAgentClient() },
     durableTimelineStore: new FileAgentTimelineStore(timelineDirectory),
-    durableTimelineCoalesceWindowMs: 60_000,
     durableTimelineTimers: {
-      setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout>,
+      setTimeout: (_callback, delay) => {
+        delays.push(delay);
+        return 0 as unknown as ReturnType<typeof setTimeout>;
+      },
       clearTimeout: () => undefined,
     },
     logger,
@@ -1757,6 +1760,7 @@ test("flush drains a pending durable timeline batch before its scheduler fires",
     });
     agentId = agent.id;
     await manager.appendTimelineItem(agent.id, { type: "assistant_message", text: "pending" });
+    expect(delays).toEqual([350]);
     await manager.flush();
 
     expect(await new FileAgentTimelineStore(timelineDirectory).getCommittedRows(agent.id)).toEqual([

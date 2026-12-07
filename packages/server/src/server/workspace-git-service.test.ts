@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import os from "node:os";
 import path, { join } from "node:path";
 import type pino from "pino";
+import { resolveGitIgnoredDirectories } from "./git-ignored-directories.js";
 import type { ForgeService } from "../services/forge-service.js";
 import type {
   CheckoutSnapshotFacts,
@@ -13,6 +14,7 @@ import {
   WORKSPACE_GIT_REFRESH_CONCURRENCY,
   WORKSPACE_GIT_WATCHER_SUBSCRIBE_TIMEOUT_MS,
   WorkspaceGitServiceImpl,
+  computeGenericForgeNextInterval,
   type WorkspaceGitRuntimeSnapshot,
 } from "./workspace-git-service.js";
 
@@ -331,6 +333,35 @@ function createService(options?: CreateServiceTestOptions) {
     deps,
   });
 }
+
+test("Git 忽略目录使用只读命令和短超时，只返回绝对目录路径", async () => {
+  const run = vi.fn(async () => ({
+    stdout: "build with spaces/\0generated/子目录/\0not-a-directory.log\0",
+    stderr: "",
+    exitCode: 0,
+    signal: null,
+    truncated: false,
+  }));
+  expect(await resolveGitIgnoredDirectories(REPO_CWD, run)).toEqual([
+    path.join(REPO_CWD, "build with spaces"),
+    path.join(REPO_CWD, "generated", "子目录"),
+  ]);
+  expect(run).toHaveBeenCalledWith(
+    ["ls-files", "-o", "-i", "--directory", "--exclude-standard", "-z"],
+    expect.objectContaining({
+      cwd: REPO_CWD,
+      timeout: 5000,
+      env: expect.objectContaining({ GIT_OPTIONAL_LOCKS: "0" }),
+    }),
+  );
+});
+
+test("通用 PR 轮询保留首次报错间隔，多次失败后最多等待 30 分钟", () => {
+  const base = computeGenericForgeNextInterval(null, 0);
+  expect(computeGenericForgeNextInterval(null, 1)).toBe(base);
+  expect(computeGenericForgeNextInterval(null, 2)).toBe(base * 2);
+  expect(computeGenericForgeNextInterval(null, 12)).toBe(1_800_000);
+});
 
 describe("WorkspaceGitServiceImpl", () => {
   test("远端强制刷新复用已加载的本地状态，完整刷新仍重新读取本地", async () => {

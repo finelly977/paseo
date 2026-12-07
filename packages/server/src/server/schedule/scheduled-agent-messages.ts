@@ -177,6 +177,7 @@ export class ScheduledAgentMessages {
     return pending;
   }
   private async drain(): Promise<void> {
+    if (this.timer !== null && this.cachedRecords.size === 0) return;
     const due = (await this.records())
       .filter(
         (message) =>

@@ -633,77 +633,104 @@ export function ConversationHistoryIndex({
     [dismissHover, hoveredIndex, onNavigate, viewportRef, visibleEntries],
   );
 
-  const updateActiveMarker = useCallback(() => {
-    const scrollContainer = findScrollContainer(rootRef.current);
-    if (!scrollContainer) {
-      return;
-    }
-    const distanceFromBottom =
-      scrollContainer.scrollHeight - scrollContainer.clientHeight - scrollContainer.scrollTop;
-    const isAtBottom = distanceFromBottom <= CONTENT_BOTTOM_EPSILON;
-    if (isAtBottom) {
-      // 贴底流式输出时直接选中最新轮次，避免遍历全部历史节点触发同步布局重排。
-      const closestEntry = visibleEntries[visibleEntries.length - 1] ?? null;
-      setActiveId(closestEntry ? getHistoryIndexEntryKey(closestEntry) : null);
-      return;
-    }
-    const bounds = scrollContainer.getBoundingClientRect();
-    const targetY = bounds.top + bounds.height * 0.35;
-    const mountedEntries: MountedHistoryIndexEntry[] = [];
-    const mountedTargets = scrollContainer.querySelectorAll<HTMLElement>(
-      '[id^="paseo-stream-item-"]',
-    );
-    for (const target of mountedTargets) {
-      const entry = entryByDomId.get(target.id);
-      if (!entry) {
-        continue;
+  const updateActiveMarker = useCallback(
+    (resolvedContainer?: HTMLElement | null) => {
+      const scrollContainer = resolvedContainer ?? findScrollContainer(rootRef.current);
+      if (!scrollContainer) {
+        return;
       }
-      const targetBounds = target.getBoundingClientRect();
-      if (targetBounds.height <= 0 || targetBounds.width <= 0) {
-        continue;
+      const distanceFromBottom =
+        scrollContainer.scrollHeight - scrollContainer.clientHeight - scrollContainer.scrollTop;
+      const isAtBottom = distanceFromBottom <= CONTENT_BOTTOM_EPSILON;
+      if (isAtBottom) {
+        // 贴底流式输出时直接选中最新轮次，避免遍历全部历史节点触发同步布局重排。
+        const closestEntry = visibleEntries[visibleEntries.length - 1] ?? null;
+        setActiveId(closestEntry ? getHistoryIndexEntryKey(closestEntry) : null);
+        return;
       }
-      mountedEntries.push({ entry, top: targetBounds.top, height: targetBounds.height });
-    }
-    const closestEntry = resolveActiveHistoryIndexEntry({
-      entries: visibleEntries,
-      mountedEntries,
-      targetY,
-      isAtBottom: false,
-    });
-    if (!closestEntry) {
-      if (visibleEntries.length === 0) {
-        setActiveId(null);
+      const bounds = scrollContainer.getBoundingClientRect();
+      const targetY = bounds.top + bounds.height * 0.35;
+      const mountedEntries: MountedHistoryIndexEntry[] = [];
+      const mountedTargets = scrollContainer.querySelectorAll<HTMLElement>(
+        '[id^="paseo-stream-item-"]',
+      );
+      for (const target of mountedTargets) {
+        const entry = entryByDomId.get(target.id);
+        if (!entry) {
+          continue;
+        }
+        const targetBounds = target.getBoundingClientRect();
+        if (targetBounds.height <= 0 || targetBounds.width <= 0) {
+          continue;
+        }
+        mountedEntries.push({ entry, top: targetBounds.top, height: targetBounds.height });
       }
-      return;
-    }
-    setActiveId(getHistoryIndexEntryKey(closestEntry));
-  }, [entryByDomId, visibleEntries]);
+      const closestEntry = resolveActiveHistoryIndexEntry({
+        entries: visibleEntries,
+        mountedEntries,
+        targetY,
+        isAtBottom: false,
+      });
+      if (!closestEntry) {
+        if (visibleEntries.length === 0) {
+          setActiveId(null);
+        }
+        return;
+      }
+      setActiveId(getHistoryIndexEntryKey(closestEntry));
+    },
+    [entryByDomId, visibleEntries],
+  );
 
   useEffect(() => {
+    if (visibleEntries.length === 0) {
+      setActiveId(null);
+      return;
+    }
+    if (!isPanelActive) {
+      return;
+    }
     const scrollContainer = findScrollContainer(rootRef.current);
     if (!scrollContainer) {
       return;
     }
     let frame: number | null = null;
+    let mutationTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleUpdate = () => {
+      if (mutationTimer !== null) {
+        clearTimeout(mutationTimer);
+        mutationTimer = null;
+      }
       if (frame !== null) {
-        cancelAnimationFrame(frame);
+        return;
       }
       frame = requestAnimationFrame(() => {
         frame = null;
-        updateActiveMarker();
+        updateActiveMarker(scrollContainer);
       });
+    };
+    const scheduleMutationUpdate = () => {
+      if (frame !== null || mutationTimer !== null) {
+        return;
+      }
+      mutationTimer = setTimeout(() => {
+        mutationTimer = null;
+        scheduleUpdate();
+      }, 100);
     };
     scrollContainer.addEventListener("scroll", scheduleUpdate, { passive: true });
     window.addEventListener("resize", scheduleUpdate);
     const contentObserver = new MutationObserver((records) => {
+      if (frame !== null || mutationTimer !== null) {
+        return;
+      }
       for (const record of records) {
         const target =
           record.target instanceof Element ? record.target : record.target.parentElement;
         if (target?.closest("[data-disclosure-animating], [data-scrollbar-static]")) {
           continue;
         }
-        scheduleUpdate();
+        scheduleMutationUpdate();
         return;
       }
     });
@@ -716,6 +743,9 @@ export function ConversationHistoryIndex({
       scrollContainer.removeEventListener("scroll", scheduleUpdate);
       window.removeEventListener("resize", scheduleUpdate);
       contentObserver.disconnect();
+      if (mutationTimer !== null) {
+        clearTimeout(mutationTimer);
+      }
       if (frame !== null) {
         cancelAnimationFrame(frame);
       }
@@ -724,7 +754,7 @@ export function ConversationHistoryIndex({
         pointerFrameRef.current = null;
       }
     };
-  }, [updateActiveMarker]);
+  }, [isPanelActive, updateActiveMarker, visibleEntries.length]);
 
   // The band always renders so its ResizeObserver can measure the available height;
   // without a measurement the rail would have no marker budget and never appear.

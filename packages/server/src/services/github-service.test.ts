@@ -20,7 +20,7 @@ import { CheckoutPrStatusResponseSchema } from "@getpaseo/protocol/messages";
 
 const EXPECTED_GITHUB_FAST_POLL_MS = 20_000;
 const EXPECTED_GITHUB_SLOW_POLL_MS = 120_000;
-const EXPECTED_GITHUB_ERROR_BACKOFF_CAP_MS = 300_000;
+const EXPECTED_GITHUB_ERROR_BACKOFF_CAP_MS = 1_800_000;
 const CURRENT_PR_STATUS_BASE_FIELDS =
   "number,url,title,state,isDraft,baseRefName,headRefName,headRefOid,mergedAt,reviewDecision,mergeable,headRepositoryOwner";
 const CURRENT_PR_STATUS_FIELDS = `${CURRENT_PR_STATUS_BASE_FIELDS},statusCheckRollup`;
@@ -51,6 +51,9 @@ function createRunner(stdoutByCall: string[]): TestRunner {
   return {
     calls,
     runner: async (args: string[], options: GitHubCommandRunnerOptions) => {
+      if (args[0] === "api" && args[1] === "graphql") {
+        expect(args[3]).toMatch(/^query=[^\r\n]+$/);
+      }
       calls.push({ args, cwd: options.cwd, envOverlay: options.envOverlay });
       const stdout = stdoutByCall.shift() ?? "[]";
       return { stdout, stderr: "" };
@@ -65,6 +68,9 @@ function createScriptedRunner(steps: RunnerStep[]): TestRunner {
   return {
     calls,
     runner: async (args: string[], options: GitHubCommandRunnerOptions) => {
+      if (args[0] === "api" && args[1] === "graphql") {
+        expect(args[3]).toMatch(/^query=[^\r\n]+$/);
+      }
       calls.push({ args, cwd: options.cwd, envOverlay: options.envOverlay });
       const step = steps.shift() ?? "";
       if (typeof step === "string") {
@@ -92,6 +98,9 @@ function createDeferredRunner(): TestRunner {
   return {
     calls,
     runner: (args: string[], options: GitHubCommandRunnerOptions) => {
+      if (args[0] === "api" && args[1] === "graphql") {
+        expect(args[3]).toMatch(/^query=[^\r\n]+$/);
+      }
       calls.push({ args, cwd: options.cwd, envOverlay: options.envOverlay });
       return new Promise((resolve) => {
         resolveNext = (stdout: string) => resolve({ stdout, stderr: "" });
@@ -771,8 +780,10 @@ describe("ForgeService", () => {
 
     expect(computeGithubNextInterval(stableStatus, 1)).toBe(EXPECTED_GITHUB_SLOW_POLL_MS);
     expect(computeGithubNextInterval(stableStatus, 2)).toBe(240_000);
-    expect(computeGithubNextInterval(stableStatus, 3)).toBe(EXPECTED_GITHUB_ERROR_BACKOFF_CAP_MS);
-    expect(computeGithubNextInterval(stableStatus, 4)).toBe(EXPECTED_GITHUB_ERROR_BACKOFF_CAP_MS);
+    expect(computeGithubNextInterval(stableStatus, 3)).toBe(480_000);
+    expect(computeGithubNextInterval(stableStatus, 4)).toBe(960_000);
+    expect(computeGithubNextInterval(stableStatus, 5)).toBe(EXPECTED_GITHUB_ERROR_BACKOFF_CAP_MS);
+    expect(computeGithubNextInterval(stableStatus, 12)).toBe(EXPECTED_GITHUB_ERROR_BACKOFF_CAP_MS);
   });
 
   it("loads pull request checkout target details through GraphQL", async () => {
@@ -1658,7 +1669,8 @@ describe("ForgeService", () => {
 
   it("pauses a host until reset when a batch reaches the GraphQL reserve", async () => {
     let now = 0;
-    const resetAt = new Date(EXPECTED_GITHUB_ERROR_BACKOFF_CAP_MS).toISOString();
+    const resetAtMs = 300_000;
+    const resetAt = new Date(resetAtMs).toISOString();
     const runner = createScriptedRunner([
       batchPollStatusWithRateLimitJson({
         aliases: { t0: batchPollRepositoryJson([batchPollPrNodeJson()]) },
@@ -1690,8 +1702,8 @@ describe("ForgeService", () => {
     expect(runner.calls[0]?.args[3]).toContain("rateLimit");
     expect(errors).toHaveLength(1);
 
-    now = EXPECTED_GITHUB_ERROR_BACKOFF_CAP_MS;
-    await vi.advanceTimersByTimeAsync(EXPECTED_GITHUB_ERROR_BACKOFF_CAP_MS);
+    now = resetAtMs;
+    await vi.advanceTimersByTimeAsync(resetAtMs);
     await flushMicrotasks();
     expect(runner.calls).toHaveLength(1);
 
@@ -1706,13 +1718,14 @@ describe("ForgeService", () => {
 
   it("loads the reset time once when GitHub rejects a batch for rate limiting", async () => {
     let now = 0;
+    const resetSeconds = 300;
     const rateLimitError = Object.assign(new Error("gh exited 1"), {
       code: 1,
       stderr: "GraphQL: API rate limit already exceeded for user ID 123",
     });
     const runner = createScriptedRunner([
       { error: rateLimitError },
-      JSON.stringify({ resources: { graphql: { remaining: 0, reset: 300 } } }),
+      JSON.stringify({ resources: { graphql: { remaining: 0, reset: resetSeconds } } }),
       batchPollStatusJson({ t0: batchPollRepositoryJson([]) }),
     ]);
     const service = createGitHubService({
@@ -1736,8 +1749,8 @@ describe("ForgeService", () => {
       ["api", "rate_limit"],
     ]);
 
-    now = EXPECTED_GITHUB_ERROR_BACKOFF_CAP_MS;
-    await vi.advanceTimersByTimeAsync(EXPECTED_GITHUB_ERROR_BACKOFF_CAP_MS);
+    now = resetSeconds * 1_000;
+    await vi.advanceTimersByTimeAsync(now);
     await flushMicrotasks();
     expect(runner.calls).toHaveLength(2);
 

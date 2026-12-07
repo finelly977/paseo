@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
-import { projectTimelineRows } from "./timeline-projection.js";
 
 export const LEGACY_CONVERSATION_INDEX_LIMIT = 50;
 const CONVERSATION_INDEX_TEXT_LIMIT = 320;
@@ -11,7 +10,7 @@ function truncate(text: string, limit: number): string {
 }
 
 export function buildAgentConversationIndex(rows: readonly AgentTimelineRow[]) {
-  const projected = projectTimelineRows({ rows, mode: "projected" });
+  // 助手片段的投影仅拼接原文；图片边界只阻止合并，不改变预览文本。
   const entries: Array<{
     messageId: string | null;
     clientMessageId: string | null;
@@ -22,7 +21,7 @@ export function buildAgentConversationIndex(rows: readonly AgentTimelineRow[]) {
   }> = [];
   let current: (typeof entries)[number] | null = null;
 
-  for (const entry of projected) {
+  for (const entry of rows) {
     if (entry.item.type === "user_message") {
       current = {
         messageId: entry.item.messageId ?? null,
@@ -30,17 +29,21 @@ export function buildAgentConversationIndex(rows: readonly AgentTimelineRow[]) {
         text: truncate(entry.item.text, CONVERSATION_INDEX_TEXT_LIMIT),
         assistantPreview: "",
         timestamp: entry.timestamp,
-        seqStart: entry.seqStart,
+        seqStart: entry.seq,
       };
       entries.push(current);
       continue;
     }
-    if (entry.item.type !== "assistant_message" || !current) {
+    if (
+      entry.item.type !== "assistant_message" ||
+      !current ||
+      current.assistantPreview.length >= CONVERSATION_INDEX_PREVIEW_LIMIT
+    ) {
       continue;
     }
-    current.assistantPreview = truncate(
-      `${current.assistantPreview}${entry.item.text}`,
-      CONVERSATION_INDEX_PREVIEW_LIMIT,
+    current.assistantPreview += truncate(
+      entry.item.text,
+      CONVERSATION_INDEX_PREVIEW_LIMIT - current.assistantPreview.length,
     );
   }
 
@@ -55,17 +58,17 @@ export function getAgentConversationIndexVersion(
   return createHash("sha256").update(epoch).update(JSON.stringify(entries)).digest("hex");
 }
 
-interface ConversationIndexPayload {
-  conversationIndexVersion: string;
-  conversationIndex?: ReturnType<typeof buildAgentConversationIndex>;
-}
-
-export function selectAgentConversationIndexPayload(input: {
-  epoch: string;
-  entries: ReturnType<typeof buildAgentConversationIndex>;
-  knownVersion: string | undefined;
-}): ConversationIndexPayload {
-  const conversationIndexVersion = getAgentConversationIndexVersion(input.epoch, input.entries);
-  if (input.knownVersion === conversationIndexVersion) return { conversationIndexVersion };
-  return { conversationIndexVersion, conversationIndex: input.entries };
+export function buildConversationIndexCache(
+  epoch: string,
+  revision: number,
+  rows: readonly AgentTimelineRow[],
+) {
+  const entries = buildAgentConversationIndex(rows);
+  const full = { entries, version: getAgentConversationIndexVersion(epoch, entries) };
+  const tail = entries.slice(-LEGACY_CONVERSATION_INDEX_LIMIT);
+  const legacy =
+    entries.length <= LEGACY_CONVERSATION_INDEX_LIMIT
+      ? full
+      : { entries: tail, version: getAgentConversationIndexVersion(epoch, tail) };
+  return { epoch, revision, full, legacy };
 }
