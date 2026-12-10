@@ -96,6 +96,7 @@ import { shouldRenderSyncedStatusLoader } from "@/utils/status-loader";
 import { isEmphasizedStatusDotBucket } from "@/utils/status-dot-color";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import { SidebarStatusWorkspaceList } from "@/components/sidebar/sidebar-status-list";
+import { SidebarRunningWorkspaceList } from "@/components/sidebar/sidebar-running-list";
 import type { StatusGroup } from "@/hooks/sidebar-status-view-model";
 import {
   SidebarWorkspaceMenu,
@@ -268,6 +269,8 @@ interface SidebarWorkspaceListProps {
   onToggleProjectCollapsed: (projectKey: string) => void;
   shortcutIndexByWorkspaceKey: Map<string, number>;
   groupMode: "project" | "status";
+  runningOnly?: boolean;
+  runningWorkspaces?: readonly SidebarWorkspaceEntry[];
   isRefreshing?: boolean;
   onRefresh?: () => void;
   onWorkspacePress?: () => void;
@@ -2380,6 +2383,8 @@ export function SidebarWorkspaceList({
   onToggleProjectCollapsed,
   shortcutIndexByWorkspaceKey,
   groupMode,
+  runningOnly = false,
+  runningWorkspaces = [],
   isRefreshing: _isRefreshing = false,
   onRefresh: _onRefresh,
   onWorkspacePress,
@@ -2454,8 +2459,24 @@ export function SidebarWorkspaceList({
     [t, toast],
   );
 
-  const content =
-    groupMode === "status" ? (
+  let content: ReactElement;
+  if (runningOnly) {
+    content = (
+      <SidebarRunningModeWrapper
+        workspaces={runningWorkspaces}
+        projectNamesByKey={projectNamesByKey}
+        shortcutIndexByWorkspaceKey={shortcutIndexByWorkspaceKey}
+        onWorkspacePress={onWorkspacePress}
+        hostLabelByServerId={hostLabelByServerId}
+        localDaemonServerId={localDaemonServerId}
+        showHostLabels={showHostLabels}
+        supportsPinningByServerId={supportsPinningByServerId}
+        onToggleWorkspacePin={onToggleWorkspacePin}
+        listHeaderComponent={listHeaderComponent}
+      />
+    );
+  } else if (groupMode === "status") {
+    content = (
       <SidebarStatusModeWrapper
         statusGroups={statusGroups}
         pinnedGroups={pinnedGroups}
@@ -2470,7 +2491,9 @@ export function SidebarWorkspaceList({
         onToggleWorkspacePin={onToggleWorkspacePin}
         listHeaderComponent={listHeaderComponent}
       />
-    ) : (
+    );
+  } else {
+    content = (
       <ProjectModeList
         projects={projects}
         pinnedGroups={pinnedGroups}
@@ -2493,6 +2516,7 @@ export function SidebarWorkspaceList({
         workspaceVisibleCount={workspaceVisibleCount}
       />
     );
+  }
 
   return (
     <SidebarListSpacingContext.Provider value={sidebarListSpacing}>
@@ -2502,6 +2526,51 @@ export function SidebarWorkspaceList({
         {content}
       </SidebarProjectDropZone>
     </SidebarListSpacingContext.Provider>
+  );
+}
+
+function SidebarRunningModeWrapper({
+  workspaces,
+  projectNamesByKey,
+  shortcutIndexByWorkspaceKey,
+  onWorkspacePress,
+  hostLabelByServerId,
+  localDaemonServerId,
+  showHostLabels,
+  supportsPinningByServerId,
+  onToggleWorkspacePin,
+  listHeaderComponent,
+}: {
+  workspaces: readonly SidebarWorkspaceEntry[];
+  projectNamesByKey: Map<string, string>;
+  shortcutIndexByWorkspaceKey: Map<string, number>;
+  onWorkspacePress?: () => void;
+  hostLabelByServerId: ReadonlyMap<string, string>;
+  localDaemonServerId: string | null;
+  showHostLabels: boolean;
+  supportsPinningByServerId: ReadonlyMap<string, boolean>;
+  onToggleWorkspacePin: ToggleSidebarWorkspacePin;
+  listHeaderComponent?: ReactElement | null;
+}) {
+  const showShortcutBadges = useShowShortcutBadges();
+  const setRunningOnly = useSidebarViewStore((state) => state.setRunningOnly);
+  const handleShowAll = useCallback(() => setRunningOnly(false), [setRunningOnly]);
+
+  return (
+    <SidebarRunningWorkspaceList
+      workspaces={workspaces}
+      projectNamesByKey={projectNamesByKey}
+      shortcutIndexByWorkspaceKey={shortcutIndexByWorkspaceKey}
+      showShortcutBadges={showShortcutBadges}
+      onWorkspacePress={onWorkspacePress}
+      onShowAll={handleShowAll}
+      hostLabelByServerId={hostLabelByServerId}
+      localDaemonServerId={localDaemonServerId}
+      showHostLabels={showHostLabels}
+      supportsPinningByServerId={supportsPinningByServerId}
+      onToggleWorkspacePin={onToggleWorkspacePin}
+      listHeaderComponent={listHeaderComponent}
+    />
   );
 }
 

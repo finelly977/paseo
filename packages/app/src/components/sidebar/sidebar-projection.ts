@@ -33,6 +33,8 @@ export function buildSidebarProjection(input: {
   pinnedCollapsed: boolean;
   collapsedProjectKeys: ReadonlySet<string>;
   collapsedStatusGroupKeys: ReadonlySet<string>;
+  runningOnly?: boolean;
+  runningWorkspaces?: readonly SidebarWorkspaceEntry[];
 }): SidebarProjection {
   const globallyPinned = splitPinnedSidebarGroups({
     projects: input.projects,
@@ -54,23 +56,27 @@ export function buildSidebarProjection(input: {
       : [];
 
   const sections: SidebarShortcutSection[] = [];
-  if (!input.pinnedCollapsed) {
-    sections.push({ workspaces: globallyPinned.pinnedChats });
-  }
-  if (input.groupMode === "status") {
-    sections.push(
-      ...statusGroups.map((group) => ({
-        workspaces: group.rows,
-        collapsed: input.collapsedStatusGroupKeys.has(group.bucket),
-      })),
-    );
+  if (input.runningOnly) {
+    sections.push({ workspaces: input.runningWorkspaces ?? [] });
   } else {
-    sections.push(
-      ...projects.map((project) => ({
-        workspaces: project.workspaces,
-        collapsed: input.collapsedProjectKeys.has(project.projectKey),
-      })),
-    );
+    if (!input.pinnedCollapsed) {
+      sections.push({ workspaces: globallyPinned.pinnedChats });
+    }
+    if (input.groupMode === "status") {
+      sections.push(
+        ...statusGroups.map((group) => ({
+          workspaces: group.rows,
+          collapsed: input.collapsedStatusGroupKeys.has(group.bucket),
+        })),
+      );
+    } else {
+      sections.push(
+        ...projects.map((project) => ({
+          workspaces: project.workspaces,
+          collapsed: input.collapsedProjectKeys.has(project.projectKey),
+        })),
+      );
+    }
   }
 
   return {

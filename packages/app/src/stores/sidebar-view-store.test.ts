@@ -42,6 +42,7 @@ describe("sidebar view store", () => {
       projectSortMode: "added",
       hostFilters: [],
       projectFilters: [],
+      runningOnly: false,
     });
   });
 
@@ -209,5 +210,21 @@ describe("sidebar view store", () => {
       }),
     );
     expect(storage.reads).toEqual(["sidebar-view"]);
+  });
+
+  it("支持切换运行中筛选且不将该临时状态写入持久化", () => {
+    const store = useSidebarViewStore.getState();
+    expect(store.runningOnly).toBe(false);
+
+    store.toggleRunningOnly();
+    expect(useSidebarViewStore.getState().runningOnly).toBe(true);
+
+    store.setRunningOnly(false);
+    expect(useSidebarViewStore.getState().runningOnly).toBe(false);
+
+    const partialized = useSidebarViewStore.persist
+      .getOptions()
+      .partialize?.(useSidebarViewStore.getState());
+    expect(partialized).not.toHaveProperty("runningOnly");
   });
 });

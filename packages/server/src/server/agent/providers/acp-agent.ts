@@ -1735,6 +1735,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         );
         this.deliverTranslatedEvents(this.flushPendingUserMessage());
         this.replayingHistory = false;
+        this.onHistoryReplayComplete();
         this.historyPending = this.persistedHistory.length > 0;
         this.applySessionState(response);
       } else if (sessionCapabilities?.resume) {
@@ -3178,6 +3179,8 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   protected get isHistoryReplaying(): boolean {
     return this.replayingHistory;
   }
+
+  protected onHistoryReplayComplete(): void {}
 
   protected get currentTurnUsageSnapshot(): AgentUsage | undefined {
     return this.currentTurnUsage;

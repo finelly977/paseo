@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useMemo, type ReactNode } from "react";
+import React, { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
 import {
   useSidebarWorkspacesList,
   type SidebarProjectEntry,
@@ -17,12 +17,18 @@ import { useSidebarViewStore, type SidebarGroupMode } from "@/stores/sidebar-vie
 import type { SidebarShortcutModel } from "@/utils/sidebar-shortcuts";
 import { buildSidebarProjection } from "./sidebar-projection";
 import { filterItemsByProjects, resolveActiveProjectFilters } from "./sidebar-project-filter";
+import {
+  areSidebarWorkspaceEntryListsEqual,
+  selectRunningSidebarWorkspaces,
+} from "./sidebar-running-filter";
 
 interface SidebarModel extends SidebarWorkspacesListResult {
   workspaceEntriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>;
   allProjects: SidebarProjectEntry[];
   resolvedProjectFilters: readonly string[];
   groupMode: SidebarGroupMode;
+  runningOnly: boolean;
+  runningWorkspaces: readonly SidebarWorkspaceEntry[];
   statusGroups: StatusGroup[];
   pinnedGroups: PinnedSidebarGroups;
   collapsedProjectKeys: ReadonlySet<string>;
@@ -32,6 +38,7 @@ interface SidebarModel extends SidebarWorkspacesListResult {
 
 const SidebarModelContext = createContext<SidebarModel | null>(null);
 const EMPTY_WORKSPACE_ENTRIES = new Map<string, SidebarWorkspaceEntry>();
+const EMPTY_RUNNING_WORKSPACES: SidebarWorkspaceEntry[] = [];
 
 export function SidebarModelProvider({
   active,
@@ -43,6 +50,7 @@ export function SidebarModelProvider({
   const list = useSidebarWorkspacesList();
   const groupMode = useSidebarViewStore((state) => state.groupMode);
   const projectFilters = useSidebarViewStore((state) => state.projectFilters);
+  const runningOnly = useSidebarViewStore((state) => state.runningOnly);
   const collapsedProjectKeys = useSidebarCollapsedSectionsStore(
     (state) => state.collapsedProjectKeys,
   );
@@ -80,11 +88,25 @@ export function SidebarModelProvider({
   const isStatusMode = groupMode === "status";
   const workspaceEntriesByKey = useSidebarWorkspaceEntries(
     filteredWorkspacePlacements,
-    active !== false || isStatusMode,
+    active !== false || isStatusMode || runningOnly,
   );
+  const previousRunningWorkspacesRef = useRef<SidebarWorkspaceEntry[]>(EMPTY_RUNNING_WORKSPACES);
+  const runningWorkspaces = useMemo(() => {
+    const next = selectRunningSidebarWorkspaces(workspaceEntriesByKey, list.projectNamesByKey);
+    if (next.length === 0) {
+      previousRunningWorkspacesRef.current = EMPTY_RUNNING_WORKSPACES;
+      return EMPTY_RUNNING_WORKSPACES;
+    }
+    if (areSidebarWorkspaceEntryListsEqual(previousRunningWorkspacesRef.current, next)) {
+      return previousRunningWorkspacesRef.current;
+    }
+    previousRunningWorkspacesRef.current = next;
+    return next;
+  }, [list.projectNamesByKey, workspaceEntriesByKey]);
   const projectionWorkspaceEntriesByKey = isStatusMode
     ? workspaceEntriesByKey
     : EMPTY_WORKSPACE_ENTRIES;
+  const projectionRunningWorkspaces = runningOnly ? runningWorkspaces : EMPTY_RUNNING_WORKSPACES;
   const pinnedKeys = usePinnedSidebarKeys(filteredProjects);
   const projectPinnedKeys = useProjectPinnedSidebarKeys(filteredProjects);
   const projection = useMemo(
@@ -99,6 +121,8 @@ export function SidebarModelProvider({
         pinnedCollapsed,
         collapsedProjectKeys,
         collapsedStatusGroupKeys,
+        runningOnly,
+        runningWorkspaces: projectionRunningWorkspaces,
       }),
     [
       collapsedProjectKeys,
@@ -109,7 +133,9 @@ export function SidebarModelProvider({
       pinnedKeys,
       projectPinnedKeys,
       pinnedCollapsed,
+      projectionRunningWorkspaces,
       projectionWorkspaceEntriesByKey,
+      runningOnly,
     ],
   );
   const value = useMemo(
@@ -121,6 +147,8 @@ export function SidebarModelProvider({
       resolvedProjectFilters,
       workspaceEntriesByKey,
       groupMode,
+      runningOnly,
+      runningWorkspaces,
       statusGroups: projection.statusGroups,
       pinnedGroups: projection.pinnedGroups,
       collapsedProjectKeys,
@@ -134,6 +162,8 @@ export function SidebarModelProvider({
       list,
       projection,
       resolvedProjectFilters,
+      runningOnly,
+      runningWorkspaces,
       toggleProjectCollapsed,
       workspaceEntriesByKey,
     ],

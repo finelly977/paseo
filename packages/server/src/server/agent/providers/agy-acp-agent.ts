@@ -536,16 +536,25 @@ export class AgyACPAgentSession extends ACPAgentSession {
       options.continuationIdleTimeoutMs ?? AGY_CONTINUATION_IDLE_TIMEOUT_MS;
   }
 
+  protected override onHistoryReplayComplete(): void {
+    // 原生回放可能比已存的消息少，未消费的标识不再属于当前原生会话。
+    this.nativeUserIds.length = this.userOrdinal;
+  }
+
   protected override recordTimelineItem(item: AgentTimelineItem): AgentTimelineItem {
     if (item.type === "user_message") {
       const ordinal = this.userOrdinal++;
-      const saved = this.nativeUserIds[ordinal];
-      const messageId = item.messageId ?? saved ?? `agy:${this.id}:${ordinal}`;
+      const replaying = this.isHistoryReplaying;
+      const saved = replaying ? this.nativeUserIds[ordinal] : undefined;
+      const fallbackId = replaying ? saved : item.clientMessageId;
+      const messageId = item.messageId ?? fallbackId ?? `agy:${this.id}:${ordinal}`;
       this.nativeUserIds[ordinal] = messageId;
       item = {
         ...item,
         messageId,
-        ...(saved && saved !== messageId ? { clientMessageId: saved } : {}),
+        ...(!item.clientMessageId && saved && saved !== messageId
+          ? { clientMessageId: saved }
+          : {}),
       };
     }
     this.timeline.push(item);

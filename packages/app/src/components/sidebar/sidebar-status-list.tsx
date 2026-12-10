@@ -358,7 +358,7 @@ function StatusGroupRows({
 
 // Status mode breaks the project grouping, so the row needs the project name to stay
 // legible; the host is appended after a middle dot once labels are active.
-function buildStatusRowSubtitle({
+export function buildStatusRowSubtitle({
   projectName,
   hostLabel,
 }: {
@@ -462,7 +462,7 @@ function StatusGroupIcon({ bucket }: { bucket: StatusGroup["bucket"] }) {
   }
 }
 
-const StatusWorkspaceRow = memo(function StatusWorkspaceRow({
+export const StatusWorkspaceRow = memo(function StatusWorkspaceRow({
   workspace,
   subtitle,
   shortcutNumber,

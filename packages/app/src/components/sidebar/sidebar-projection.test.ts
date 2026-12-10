@@ -124,4 +124,19 @@ describe("buildSidebarProjection", () => {
       "pinned",
     ]);
   });
+
+  it("仅看运行中筛选开启时，快捷键按运行中列表顺序映射", () => {
+    const input = projectionInput({ groupMode: "project" });
+    const pinnedRunning = input.workspaceEntriesByKey.get("srv:pinned")!;
+
+    const projection = buildSidebarProjection({
+      ...input,
+      runningOnly: true,
+      runningWorkspaces: [pinnedRunning],
+    });
+
+    expect(projection.shortcutModel.shortcutTargets).toEqual([
+      { serverId: "srv", workspaceId: "pinned" },
+    ]);
+  });
 });

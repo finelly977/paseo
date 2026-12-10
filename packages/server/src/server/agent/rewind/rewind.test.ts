@@ -107,8 +107,9 @@ class RewindACPSession extends AgyACPAgentSession {
           return { modes };
         },
         async cancel() {},
-        async prompt() {
-          throw new Error("撤回后不应发送新消息");
+        async prompt({ sessionId }) {
+          if (sessionId !== "native-original") throw new Error("撤回后不应发送新消息");
+          return { stopReason: "end_turn" };
         },
       }),
       ndJsonStream(responses.writable, requests.readable),
@@ -172,6 +173,49 @@ async function createRewindHarness(options: { historyGate?: RewindHistoryGate } 
 }
 
 describe("AgentManager rewind", () => {
+  test("agy 原生回放缺少旧轮次时，恢复后的新提交只记录一条用户消息", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "paseo-agy-echo-"));
+    const { agentManager, durableTimelineStore } = openRewindTestManager(directory);
+    const id = "00000000-0000-4000-8000-000000000904";
+    const text = "恢复后发送的新问题";
+    const clientMessageId = "msg_1796694476418_rewindtest";
+    try {
+      await agentManager.resumeAgentFromPersistence(
+        {
+          provider: "agy",
+          sessionId: "native-original",
+          metadata: {
+            cwd: directory,
+            modeId: "default",
+            agyUserMessageIds: ["first", "second", "unreplayed-id"],
+          },
+        },
+        undefined,
+        id,
+      );
+      await agentManager.hydrateTimelineFromProvider(id);
+      await agentManager.runAgent(id, text, { clientMessageId });
+      await agentManager.flush();
+
+      const timeline = agentManager.fetchTimeline(id, { limit: 0 }).rows;
+      const isSubmittedMessage = ({ item }: AgentTimelineRow) =>
+        item.type === "user_message" && item.text === text;
+      const user = [
+        { item: { type: "user_message", text, messageId: clientMessageId, clientMessageId } },
+      ];
+      expect(timeline.filter(isSubmittedMessage)).toMatchObject(user);
+      expect(
+        (await durableTimelineStore.getCommittedRows(id)).filter(isSubmittedMessage),
+      ).toMatchObject(user);
+    } finally {
+      try {
+        if (agentManager.getAgent(id)) await agentManager.closeAgent(id);
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    }
+  });
+
   test.each([
     { target: "second", retained: 2 },
     { target: "first", retained: 0 },

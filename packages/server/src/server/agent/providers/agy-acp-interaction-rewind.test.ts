@@ -343,35 +343,86 @@ describe("Antigravity 对话撤回", () => {
     expect(events.at(-1)).toMatchObject({ type: "thread_started", sessionId: "native-2" });
     await session.close();
   });
-  it("中间撤回只注入保留前缀；释放恢复后拼接原生回放，仍可向前撤回", async () => {
-    const { session, created } = harness();
-    await session.initializeNewSession();
-    await session.run("第一段", { clientMessageId: "first" });
-    await session.run("遗忘我", { clientMessageId: "second" });
-    await session.revertConversation({ messageId: "second" });
-    const kept = await history(session);
-    expect(kept.map((i) => ("text" in i ? i.text : null))).toEqual(["第一段", "答：第一段"]);
-    expect(JSON.stringify(created[1]._meta)).toContain("第一段");
-    expect(JSON.stringify(created[1]._meta)).not.toContain("遗忘我");
-    await session.run("新回合", { clientMessageId: "third" });
-    const handle = session.describePersistence();
-    expect(handle?.metadata?.rewoundTimelinePrefix).toEqual(kept);
-    if (!handle) throw new Error("未生成句柄");
-    await session.close();
-    const resumed = harness(handle, [
-      { sessionUpdate: "user_message_chunk", content: { type: "text", text: "新回合" } },
-      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "答：新回合" } },
-    ]).session;
-    await resumed.initializeResumedSession();
-    const all = await history(resumed);
-    expect(all.slice(0, 2)).toEqual(kept);
-    expect(all[2]).toMatchObject({ type: "user_message", messageId: "third", text: "新回合" });
-    await resumed.revertConversation({ messageId: "third" });
-    expect(await history(resumed)).toEqual(kept);
-    await resumed.revertConversation({ messageId: "first" });
-    expect(await history(resumed)).toEqual([]);
-    await resumed.close();
+  it("历史回放少于已存标识时清除旧尾部，并保留实时消息的客户端标识", async () => {
+    const { session } = harness(
+      {
+        provider: "agy",
+        sessionId: "native-resumed",
+        metadata: { agyUserMessageIds: ["history-id", "stale-id", "another-stale-id"] },
+      },
+      [{ sessionUpdate: "user_message_chunk", content: { type: "text", text: "历史消息" } }],
+    );
+    try {
+      await session.initializeResumedSession();
+      expect
+        .soft(session.describePersistence()?.metadata?.agyUserMessageIds)
+        .toEqual(["history-id"]);
+
+      const events: AgentStreamEvent[] = [];
+      session.subscribe((event) => events.push(event));
+      await session.run("实时消息", { clientMessageId: "live-id" });
+      expect(
+        events.filter((event) => event.type === "timeline" && event.item.type === "user_message"),
+      ).toMatchObject([
+        {
+          item: {
+            type: "user_message",
+            text: "实时消息",
+            messageId: "live-id",
+            clientMessageId: "live-id",
+          },
+        },
+      ]);
+      expect(session.describePersistence()?.metadata?.agyUserMessageIds).toEqual([
+        "history-id",
+        "live-id",
+      ]);
+    } finally {
+      await session.close();
+    }
   });
+
+  it.each([undefined, "native-third"])(
+    "中间撤回后恢复时保留撤回匹配，仍可向前撤回（原生消息标识：%s）",
+    async (nativeMessageId) => {
+      const { session, created } = harness();
+      await session.initializeNewSession();
+      await session.run("第一段", { clientMessageId: "first" });
+      await session.run("遗忘我", { clientMessageId: "second" });
+      await session.revertConversation({ messageId: "second" });
+      const kept = await history(session);
+      expect(kept.map((i) => ("text" in i ? i.text : null))).toEqual(["第一段", "答：第一段"]);
+      expect(JSON.stringify(created[1]._meta)).toContain("第一段");
+      expect(JSON.stringify(created[1]._meta)).not.toContain("遗忘我");
+      await session.run("新回合", { clientMessageId: "third" });
+      const handle = session.describePersistence();
+      expect(handle?.metadata?.rewoundTimelinePrefix).toEqual(kept);
+      if (!handle) throw new Error("未生成句柄");
+      await session.close();
+      const resumed = harness(handle, [
+        {
+          sessionUpdate: "user_message_chunk",
+          content: { type: "text", text: "新回合" },
+          ...(nativeMessageId ? { messageId: nativeMessageId } : {}),
+        },
+        { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "答：新回合" } },
+      ]).session;
+      await resumed.initializeResumedSession();
+      const all = await history(resumed);
+      expect(all.slice(0, 2)).toEqual(kept);
+      expect(all[2]).toMatchObject({
+        type: "user_message",
+        messageId: nativeMessageId ?? "third",
+        text: "新回合",
+        ...(nativeMessageId ? { clientMessageId: "third" } : {}),
+      });
+      await resumed.revertConversation({ messageId: "third" });
+      expect(await history(resumed)).toEqual(kept);
+      await resumed.revertConversation({ messageId: "first" });
+      expect(await history(resumed)).toEqual([]);
+      await resumed.close();
+    },
+  );
   it("重建失败保留原会话句柄和历史，不再接受发往未知状态的消息", async () => {
     const { session } = harness(undefined, [], true);
     await session.initializeNewSession();

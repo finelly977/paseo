@@ -18,12 +18,16 @@ interface SidebarViewStoreState {
   hostFilters: string[];
   // 空数组表示显示全部项目；非空数组是项目视图键的允许列表。
   projectFilters: string[];
+  // 仅保留在当前会话内存中，避免重启应用时落入空的运行中筛选列表。
+  runningOnly: boolean;
   setGroupMode: (mode: SidebarGroupMode) => void;
   setProjectSortMode: (mode: SidebarProjectSortMode) => void;
   toggleHostFilter: (serverId: string) => void;
   clearHostFilters: () => void;
   toggleProjectFilter: (projectKey: string) => void;
   clearProjectFilters: () => void;
+  setRunningOnly: (runningOnly: boolean) => void;
+  toggleRunningOnly: () => void;
   reconcileHostFilters: (serverIds: readonly string[]) => void;
 }
 
@@ -123,6 +127,7 @@ export const useSidebarViewStore = create<SidebarViewStoreState>()(
       projectSortMode: "added",
       hostFilters: [],
       projectFilters: [],
+      runningOnly: false,
       setGroupMode: (mode) => set({ groupMode: mode }),
       setProjectSortMode: (mode) => set({ projectSortMode: mode }),
       toggleHostFilter: (serverId) =>
@@ -139,6 +144,8 @@ export const useSidebarViewStore = create<SidebarViewStoreState>()(
             : [...state.projectFilters, projectKey],
         })),
       clearProjectFilters: () => set({ projectFilters: [] }),
+      setRunningOnly: (runningOnly) => set({ runningOnly }),
+      toggleRunningOnly: () => set((state) => ({ runningOnly: !state.runningOnly })),
       reconcileHostFilters: (serverIds) =>
         set((state) => {
           if (state.hostFilters.length === 0) {

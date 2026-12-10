@@ -34,6 +34,7 @@ import {
   SidebarDisplayPreferencesMenu,
   SidebarHostFilterMenu,
 } from "@/components/sidebar/sidebar-display-preferences-menu";
+import { SidebarRunningFilterButton } from "@/components/sidebar/sidebar-running-filter-button";
 import { SidebarHelpMenu } from "@/components/sidebar/sidebar-help-menu";
 import { sidebarUtilityStyle } from "@/components/sidebar/sidebar-utility-control";
 import { SidebarResizeHandle } from "@/components/sidebar-resize-handle";
@@ -124,6 +125,8 @@ interface SidebarSharedProps {
   isRevalidating: boolean;
   isManualRefresh: boolean;
   groupMode: SidebarGroupMode;
+  runningOnly: boolean;
+  runningWorkspaces: readonly SidebarWorkspaceEntry[];
   collapsedProjectKeys: ReadonlySet<string>;
   shortcutIndexByWorkspaceKey: Map<string, number>;
   toggleProjectCollapsed: (projectKey: string) => void;
@@ -182,6 +185,8 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
     collapsedProjectKeys,
     toggleProjectCollapsed,
     groupMode,
+    runningOnly,
+    runningWorkspaces,
     shortcutModel,
   } = useSidebarModel();
   const { shortcutIndexByWorkspaceKey } = shortcutModel;
@@ -283,6 +288,8 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
     isRevalidating,
     isManualRefresh,
     groupMode,
+    runningOnly,
+    runningWorkspaces,
     collapsedProjectKeys,
     shortcutIndexByWorkspaceKey,
     toggleProjectCollapsed,
@@ -749,6 +756,8 @@ function MobileSidebar({
   isRevalidating,
   isManualRefresh,
   groupMode,
+  runningOnly,
+  runningWorkspaces,
   collapsedProjectKeys,
   shortcutIndexByWorkspaceKey,
   toggleProjectCollapsed,
@@ -853,6 +862,8 @@ function MobileSidebar({
             onToggleProjectCollapsed={toggleProjectCollapsed}
             shortcutIndexByWorkspaceKey={shortcutIndexByWorkspaceKey}
             groupMode={groupMode}
+            runningOnly={runningOnly}
+            runningWorkspaces={runningWorkspaces}
             statusGroups={statusGroups}
             projects={projects}
             workspaceEntriesByKey={workspaceEntriesByKey}
@@ -889,6 +900,8 @@ function DesktopSidebar({
   isRevalidating,
   isManualRefresh,
   groupMode,
+  runningOnly,
+  runningWorkspaces,
   collapsedProjectKeys,
   shortcutIndexByWorkspaceKey,
   toggleProjectCollapsed,
@@ -1013,6 +1026,8 @@ function DesktopSidebar({
             onToggleProjectCollapsed={toggleProjectCollapsed}
             shortcutIndexByWorkspaceKey={shortcutIndexByWorkspaceKey}
             groupMode={groupMode}
+            runningOnly={runningOnly}
+            runningWorkspaces={runningWorkspaces}
             statusGroups={statusGroups}
             projects={projects}
             workspaceEntriesByKey={workspaceEntriesByKey}
@@ -1071,6 +1086,7 @@ function WorkspacesSectionHeader() {
         {t("shell.commandCenter.workspaces")}
       </Text>
       <View style={styles.workspacesSectionActions}>
+        <SidebarRunningFilterButton />
         <Tooltip delayDuration={300}>
           <TooltipTrigger asChild>
             <Pressable
