@@ -47,6 +47,8 @@ export default defineConfig({
             "react-native-worklets",
             "i18next",
             "react-i18next",
+            "katex",
+            "react-native-markdown-display",
           ],
           esbuildOptions: {
             jsx: "automatic",

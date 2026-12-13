@@ -14,6 +14,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { MarkdownParagraphView, MarkdownTextSpan } from "@/components/markdown-text";
 import { createMarkdownTableRules } from "@/components/markdown/table";
+import { createMarkdownMathRules } from "@/components/markdown/math";
 import * as React from "react";
 import {
   useState,
@@ -1950,6 +1951,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   const markdownRules = useMemo<RenderRules>(() => {
     return {
       ...createMarkdownTableRules(),
+      ...createMarkdownMathRules(),
       hr: () => null,
       text: (
         node: ASTNode,

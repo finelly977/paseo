@@ -11,7 +11,10 @@
 import { resolveSidebarFontSize } from "@/styles/sidebar-typography";
 
 const STYLE_ID = "paseo-ui-font";
-const UI_SELECTOR = ":is(body, #root, #overlay-root) *:not([data-pmono]):not([data-pmono] *)";
+// 代码/差异/终端区域（data-pmono）保留等宽字体；数学公式区域（data-pmath）保留 KaTeX
+// 专用数学字体与上下标/分式相对缩放，仅从外层正文继承基准字号。
+const UI_SELECTOR =
+  ":is(body, #root, #overlay-root) *:not([data-pmono]):not([data-pmono] *):not([data-pmath]):not([data-pmath] *)";
 // 紧凑徽标的字号由组件持有，不能为避开字号覆盖而误标成代码区域。
 const RULE = `[data-psidebar]{--paseo-ui-font-size:var(--paseo-sidebar-font-size);}
 ${UI_SELECTOR}{font-family:var(--paseo-ui-font);}

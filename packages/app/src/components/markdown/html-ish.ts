@@ -1,4 +1,5 @@
 import { Parser } from "htmlparser2";
+import { getProtectedMathRanges } from "@/utils/markdown-math-plugin";
 
 export interface MarkdownTextPart {
   kind: "markdown";
@@ -591,7 +592,12 @@ function escapeAttribute(value: string): string {
 
 function getProtectedMarkdownRanges(source: string): ProtectedMarkdownRange[] {
   const fencedRanges = getFencedCodeRanges(source);
-  return mergeProtectedRanges([...fencedRanges, ...getInlineCodeRanges(source, fencedRanges)]);
+  const codeRanges = mergeProtectedRanges([
+    ...fencedRanges,
+    ...getInlineCodeRanges(source, fencedRanges),
+  ]);
+  const mathRanges = getProtectedMathRanges(source, codeRanges);
+  return mergeProtectedRanges([...codeRanges, ...mathRanges]);
 }
 
 function getFencedCodeRanges(source: string): ProtectedMarkdownRange[] {

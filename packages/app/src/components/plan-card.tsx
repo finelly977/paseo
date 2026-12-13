@@ -7,6 +7,7 @@ import { createMarkdownStyles } from "@/styles/markdown-styles";
 import { getMarkdownListMarker } from "@/utils/markdown-list";
 import { createMarkdownParser } from "@/utils/markdown-parser";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
+import { createMarkdownMathRules } from "@/components/markdown/math";
 
 // 不显式传入解析器时，react-native-markdown-display 会启用排版字符替换，
 // 把计划中的 `(c)` 改成 ©。计划卡片沿用原行为，不自动链接裸 URL。
@@ -62,6 +63,7 @@ function MarkdownParagraph({
 
 function createPlanMarkdownRules() {
   return {
+    ...createMarkdownMathRules(),
     text: (
       node: ASTNode,
       _children: ReactNode[],

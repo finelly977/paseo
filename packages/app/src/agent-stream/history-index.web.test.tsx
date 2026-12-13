@@ -190,8 +190,9 @@ describe("ConversationHistoryIndex web rail", () => {
 
     const scales = waveScales(rail);
     expect(scales.size).toBeLessThan(100);
-    // 指针分数 = (240 + 1124) / 1592 ≈ 0.857 → 第 171 个刻度最大
-    expect(scales.get(171)).toBeCloseTo(2.75, 1);
+    // 指针位于 1364，最近的刻度中心在 170 * 8 + 6 = 1366。
+    expect(scales.get(170)).toBeCloseTo(2.75, 1);
+    expect(scales.get(170)).toBeGreaterThan(scales.get(171) ?? 0);
     expect(scales.get(199)).toBe(1);
     expect(scales.has(0)).toBe(false);
   });
@@ -222,7 +223,7 @@ describe("ConversationHistoryIndex web rail", () => {
     });
 
     const scales = waveScales(rail);
-    // 指针分数 = (240 + 500) / 1592 ≈ 0.465 → 第 92 个刻度最大
+    // 指针位于 740，最近的刻度中心在 92 * 8 + 6 = 742。
     expect(scales.get(92)).toBeCloseTo(2.75, 1);
     expect(scales.get(60)).toBe(1);
   });
@@ -252,11 +253,46 @@ describe("ConversationHistoryIndex web rail", () => {
 
     const scales = waveScales(rail);
     expect(scales.size).toBeLessThan(100);
-    // 指针内容坐标 = (240 + 7524) + 6 = 7770，第 970 个刻度中心 = 7766
+    // 指针内容坐标 = 240 + 7524 = 7764，索引 970 的刻度中心为 7766。
     expect(scales.get(970)).toBeCloseTo(2.75, 1);
     // 波浪半径 = 480 * 0.14 ≈ 67px，约 8 个刻度：可见区域内远离指针处完全不动
     expect(scales.get(999)).toBe(1);
     expect(scales.has(0)).toBe(false);
+  });
+
+  it("悬停刻度中心预览本轮，快速点击时按实际点击位置跳转", async () => {
+    const entries = Array.from({ length: 35 }, (_, index) => entry(index));
+    const navigate = vi.fn();
+    act(() => {
+      root?.render(
+        <ConversationHistoryIndex
+          entries={entries}
+          viewportRef={EMPTY_VIEWPORT_REF}
+          onNavigate={navigate}
+        />,
+      );
+    });
+    triggerBandResize(800);
+    const rail = container?.querySelector('[role="navigation"]');
+    if (!(rail instanceof HTMLElement)) throw new Error("未渲染历史索引");
+    rail.getBoundingClientRect = () => ({ top: 100, height: 284, width: 32 }) as DOMRect;
+    const center = (index: number) => 100 + index * 8 + 6;
+    act(() => {
+      rail.dispatchEvent(new MouseEvent("mousemove", { clientY: center(33), bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(rail.nextElementSibling?.textContent).toContain("Preview 33");
+    expect(waveScales(rail).get(33)).toBeCloseTo(2.75);
+    act(() => {
+      rail.dispatchEvent(new MouseEvent("mousemove", { clientY: center(32), bubbles: true }));
+      rail.dispatchEvent(
+        new MouseEvent("click", { clientY: center(32), detail: 1, bubbles: true }),
+      );
+    });
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(entries[32]);
+    expect(rail.nextElementSibling).toBeNull();
   });
 
   it("轨道向上滚轮按刻度密度阻尼推进，不会一格就跳到顶部对话", () => {

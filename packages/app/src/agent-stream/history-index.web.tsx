@@ -19,6 +19,7 @@ import {
   getHistoryIndexWaveScale,
   getHistoryIndexEntryKey,
   getStreamItemDomId,
+  HISTORY_INDEX_MARKER_PITCH,
   resolveHistoryIndexRailLayout,
   resolveHistoryIndexWheelDeltaPx,
   resolveHistoryIndexWindow,
@@ -48,6 +49,12 @@ const INACTIVE_MARKER_ACCESSIBILITY_STATE = { selected: false } as const;
 const MARKER_HIT_HEIGHT = 12;
 const RAIL_BOTTOM_EPSILON = 2;
 const CONTENT_BOTTOM_EPSILON = 2;
+
+function markerAtOffset(contentY: number, count: number): number {
+  // 第一格的刻度线在命中区中心，不在轨道顶边。
+  const nearest = Math.round((contentY - MARKER_HIT_HEIGHT / 2) / HISTORY_INDEX_MARKER_PITCH);
+  return Math.max(0, Math.min(count - 1, nearest));
+}
 
 interface MountedHistoryIndexEntry {
   entry: ConversationHistoryIndexEntry;
@@ -132,11 +139,10 @@ function findScrollContainer(root: HTMLElement | null): HTMLElement | null {
 interface ConversationHistoryIndexMarkerProps {
   entry: ConversationHistoryIndexEntry;
   offset: number;
-  contentPixelHeight: number;
   visiblePixelHeight: number;
   isActive: boolean;
   isPointerHovered: boolean;
-  pointerFraction: number | null;
+  pointerOffsetPx: number | null;
   reduceMotion: boolean;
   viewportRef: RefObject<StreamViewportHandle | null>;
   onNavigate?: (entry: ConversationHistoryIndexEntry) => Promise<void> | void;
@@ -145,11 +151,10 @@ interface ConversationHistoryIndexMarkerProps {
 function ConversationHistoryIndexMarker({
   entry,
   offset,
-  contentPixelHeight,
   visiblePixelHeight,
   isActive,
   isPointerHovered,
-  pointerFraction,
+  pointerOffsetPx,
   reduceMotion,
   viewportRef,
   onNavigate,
@@ -171,15 +176,6 @@ function ConversationHistoryIndexMarker({
     [offset],
   );
   const isHighlighted = isPointerHovered || isFocused;
-  // 指针分数映射到可交互内容高度，再取刻度中心坐标，与刻度偏移同一坐标系。
-  const pointerOffsetPx = useMemo(() => {
-    if (pointerFraction === null || contentPixelHeight <= 0) {
-      return null;
-    }
-    return (
-      pointerFraction * Math.max(0, contentPixelHeight - MARKER_HIT_HEIGHT) + MARKER_HIT_HEIGHT / 2
-    );
-  }, [contentPixelHeight, pointerFraction]);
   const waveScale = Math.max(
     getHistoryIndexWaveScale(offset + MARKER_HIT_HEIGHT / 2, pointerOffsetPx, visiblePixelHeight),
     isActive ? 1.6 : 1,
@@ -253,13 +249,12 @@ export function ConversationHistoryIndex({
   const savedScrollTopRef = useRef(0);
   const wasHiddenRef = useRef(false);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [pointerFraction, setPointerFraction] = useState<number | null>(null);
+  const [pointerY, setPointerY] = useState<number | null>(null);
   const [bandHeight, setBandHeight] = useState(0);
   const [visibilityEpoch, setVisibilityEpoch] = useState(0);
   const [railScrollTop, setRailScrollTop] = useState(0);
   const [reduceMotion, setReduceMotion] = useState(false);
   const pointerFrameRef = useRef<number | null>(null);
-  const pointerOffsetRef = useRef<number | null>(null);
   const pendingFocusRef = useRef<number | null>(null);
   const railLayout = useMemo(
     () =>
@@ -320,12 +315,11 @@ export function ConversationHistoryIndex({
     }),
     [railLayout.contentHeight],
   );
-  const hoveredIndex = useMemo(() => {
-    if (pointerFraction === null || visibleEntries.length === 0) {
-      return null;
-    }
-    return Math.round(pointerFraction * (visibleEntries.length - 1));
-  }, [pointerFraction, visibleEntries.length]);
+  const pointerOffsetPx = pointerY === null ? null : pointerY + railScrollTop;
+  const hoveredIndex =
+    pointerOffsetPx === null || !visibleEntries.length
+      ? null
+      : markerAtOffset(pointerOffsetPx, visibleEntries.length);
   const hoveredEntry = hoveredIndex === null ? null : (visibleEntries[hoveredIndex] ?? null);
   const hoveredTooltipTop = useMemo(() => {
     if (hoveredIndex === null) {
@@ -383,29 +377,12 @@ export function ConversationHistoryIndex({
       cancelAnimationFrame(pointerFrameRef.current);
       pointerFrameRef.current = null;
     }
-    pointerOffsetRef.current = null;
-    setPointerFraction(null);
+    setPointerY(null);
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && rootRef.current?.contains(focused)) {
       focused.blur();
     }
   }, []);
-
-  const syncPointerFractionForScroll = useCallback(
-    (scrollTop: number) => {
-      const pointerOffset = pointerOffsetRef.current;
-      if (pointerOffset === null) {
-        return;
-      }
-      if (pointerFrameRef.current !== null) {
-        cancelAnimationFrame(pointerFrameRef.current);
-        pointerFrameRef.current = null;
-      }
-      const contentHeight = Math.max(1, railLayout.contentHeight - MARKER_HIT_HEIGHT);
-      setPointerFraction(Math.max(0, Math.min(1, (pointerOffset + scrollTop) / contentHeight)));
-    },
-    [railLayout.contentHeight],
-  );
 
   const restoreRailScrollIfHidden = useCallback((rail: HTMLDivElement): number => {
     const maxScroll = Math.max(0, rail.scrollHeight - rail.clientHeight);
@@ -425,24 +402,18 @@ export function ConversationHistoryIndex({
   const handleMouseMove = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
       const scrollableRail = event.currentTarget;
-      const currentScrollTop = restoreRailScrollIfHidden(scrollableRail);
+      restoreRailScrollIfHidden(scrollableRail);
       const bounds = scrollableRail.getBoundingClientRect();
-      const contentHeight = Math.max(1, railLayout.contentHeight - MARKER_HIT_HEIGHT);
       const pointerOffset = event.clientY - bounds.top;
-      pointerOffsetRef.current = pointerOffset;
-      const nextFraction = Math.max(
-        0,
-        Math.min(1, (pointerOffset + currentScrollTop) / contentHeight),
-      );
       if (pointerFrameRef.current !== null) {
         cancelAnimationFrame(pointerFrameRef.current);
       }
       pointerFrameRef.current = requestAnimationFrame(() => {
         pointerFrameRef.current = null;
-        setPointerFraction(nextFraction);
+        setPointerY(pointerOffset);
       });
     },
-    [railLayout.contentHeight, restoreRailScrollIfHidden],
+    [restoreRailScrollIfHidden],
   );
 
   const handleMouseLeave = useCallback(() => {
@@ -450,8 +421,7 @@ export function ConversationHistoryIndex({
       cancelAnimationFrame(pointerFrameRef.current);
       pointerFrameRef.current = null;
     }
-    pointerOffsetRef.current = null;
-    setPointerFraction(null);
+    setPointerY(null);
   }, []);
   const handleRailScroll = useCallback(
     (event: ReactUIEvent<HTMLDivElement>) => {
@@ -471,9 +441,8 @@ export function ConversationHistoryIndex({
       savedScrollTopRef.current = nextScrollTop;
       setRailScrollTop(nextScrollTop);
       userScrolledAwayRef.current = nextScrollTop < maxScroll - RAIL_BOTTOM_EPSILON;
-      syncPointerFractionForScroll(nextScrollTop);
     },
-    [restoreRailScrollIfHidden, syncPointerFractionForScroll],
+    [restoreRailScrollIfHidden],
   );
 
   // 接管轨道滚轮，把浏览器默认 ~100px/格的滚轮步长按 8px 刻度密度缩放，避免轻滚即直达顶部。
@@ -506,13 +475,12 @@ export function ConversationHistoryIndex({
       savedScrollTopRef.current = nextScrollTop;
       userScrolledAwayRef.current = nextScrollTop < maxScroll - RAIL_BOTTOM_EPSILON;
       setRailScrollTop(nextScrollTop);
-      syncPointerFractionForScroll(nextScrollTop);
     };
     rail.addEventListener("wheel", handleWheel, { passive: false });
     return () => {
       rail.removeEventListener("wheel", handleWheel);
     };
-  }, [restoreRailScrollIfHidden, syncPointerFractionForScroll, visibleEntries.length]);
+  }, [restoreRailScrollIfHidden, visibleEntries.length]);
 
   // 内容超出轨道高度时默认展示最新刻度；用户没有主动上滚时，新刻度到来仍保持在底部。
   // 从隐藏保活状态切回时，在绘制前同步还原隐藏前停留的位置或重新贴底，抵消 Chromium 归零 scrollTop。
@@ -614,23 +582,16 @@ export function ConversationHistoryIndex({
 
   const handleClickCapture = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
-      if (event.detail === 0 || hoveredIndex === null) {
-        return;
-      }
-      const entry = visibleEntries[hoveredIndex];
-      if (!entry) {
-        return;
-      }
+      if (event.detail === 0) return;
+      // 点击可能早于悬停的下一帧，直接用本次点击坐标定位。
+      const rail = event.currentTarget;
+      const contentY = event.clientY - rail.getBoundingClientRect().top + rail.scrollTop;
+      const entry = visibleEntries[markerAtOffset(contentY, visibleEntries.length)];
       event.preventDefault();
       event.stopPropagation();
-      dismissHover();
-      if (onNavigate) {
-        void onNavigate(entry);
-        return;
-      }
-      viewportRef.current?.scrollToItem(entry.id);
+      void handleMarkerNavigate(entry);
     },
-    [dismissHover, hoveredIndex, onNavigate, viewportRef, visibleEntries],
+    [handleMarkerNavigate, visibleEntries],
   );
 
   const updateActiveMarker = useCallback(
@@ -779,11 +740,10 @@ export function ConversationHistoryIndex({
                 key={getHistoryIndexEntryKey(entry)}
                 entry={entry}
                 offset={(markerWindow.start + index) * railLayout.markerPitch}
-                contentPixelHeight={railLayout.contentHeight}
                 visiblePixelHeight={railLayout.railHeight}
                 isActive={activeId === getHistoryIndexEntryKey(entry)}
                 isPointerHovered={hoveredIndex === markerWindow.start + index}
-                pointerFraction={pointerFraction}
+                pointerOffsetPx={pointerOffsetPx}
                 reduceMotion={reduceMotion}
                 viewportRef={viewportRef}
                 onNavigate={handleMarkerNavigate}

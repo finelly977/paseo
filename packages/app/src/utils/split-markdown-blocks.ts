@@ -3,6 +3,45 @@ function getFenceDelimiter(line: string) {
   return match?.[2] ?? null;
 }
 
+const DISPLAY_MATH_ENV_RE =
+  /^ {0,3}\\begin\{(align\*?|alignat\*?|equation\*?|gather\*?|multline\*?)\}/;
+
+type ActiveMathDelimiter = { kind: "$$" } | { kind: "\\[" } | { kind: "env"; endMarker: string };
+
+function isEscapedAt(line: string, index: number): boolean {
+  let backslashes = 0;
+  for (let i = index - 1; i >= 0 && line.charCodeAt(i) === 0x5c; i -= 1) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
+}
+
+function getOpeningDisplayMath(line: string): ActiveMathDelimiter | null {
+  if (/^ {0,3}\$\$[ \t]*$/.test(line)) {
+    return { kind: "$$" };
+  }
+  if (/^ {0,3}\\\[[ \t]*$/.test(line)) {
+    return { kind: "\\[" };
+  }
+  const envMatch = DISPLAY_MATH_ENV_RE.exec(line);
+  if (envMatch?.[1]) {
+    const endMarker = `\\end{${envMatch[1]}}`;
+    return line.includes(endMarker) ? null : { kind: "env", endMarker };
+  }
+  return null;
+}
+
+function closesDisplayMath(line: string, active: ActiveMathDelimiter): boolean {
+  const trimmedEnd = line.trimEnd();
+  if (active.kind === "$$") {
+    return trimmedEnd.endsWith("$$") && !isEscapedAt(trimmedEnd, trimmedEnd.length - 2);
+  }
+  if (active.kind === "\\[") {
+    return trimmedEnd.endsWith("\\]") && !isEscapedAt(trimmedEnd, trimmedEnd.length - 2);
+  }
+  return trimmedEnd.endsWith(active.endMarker);
+}
+
 export interface IncrementalMarkdownBlocksState {
   readonly text: string;
   readonly blocks: readonly string[];
@@ -10,6 +49,28 @@ export interface IncrementalMarkdownBlocksState {
   readonly stableBlockCount: number;
   /** 最后一个未完成块第一行在 text 中的字符偏移量。 */
   readonly tailStartOffset: number;
+}
+
+function updateFenceState(
+  line: string,
+  activeFenceCharacter: "`" | "~" | null,
+  activeFenceLength: number,
+): { char: "`" | "~" | null; length: number; matched: boolean } {
+  const fenceDelimiter = getFenceDelimiter(line);
+  if (!fenceDelimiter) {
+    return { char: activeFenceCharacter, length: activeFenceLength, matched: false };
+  }
+  if (!activeFenceCharacter) {
+    return {
+      char: fenceDelimiter[0] as "`" | "~",
+      length: fenceDelimiter.length,
+      matched: true,
+    };
+  }
+  if (fenceDelimiter[0] === activeFenceCharacter && fenceDelimiter.length >= activeFenceLength) {
+    return { char: null, length: 0, matched: true };
+  }
+  return { char: activeFenceCharacter, length: activeFenceLength, matched: true };
 }
 
 function scanMarkdownBlocks(text: string): {
@@ -26,24 +87,30 @@ function scanMarkdownBlocks(text: string): {
   let currentLines: string[] = [];
   let activeFenceCharacter: "`" | "~" | null = null;
   let activeFenceLength = 0;
+  let activeMath: ActiveMathDelimiter | null = null;
   let sawBlockSeparator = false;
+
+  const flushCurrentBlock = () => {
+    const joined = currentLines.join("\n");
+    if (joined.length > 0) {
+      blocks.push(joined);
+    }
+    currentLines = [];
+  };
 
   while (lineStart <= text.length) {
     const newlineIndex = text.indexOf("\n", lineStart);
     const line = newlineIndex === -1 ? text.slice(lineStart) : text.slice(lineStart, newlineIndex);
     const isBlankLine = line.trim().length === 0;
+    const insideProtectedBlock = activeFenceCharacter !== null || activeMath !== null;
 
-    if (!activeFenceCharacter && isBlankLine) {
+    if (!insideProtectedBlock && isBlankLine) {
       if (currentLines.length > 0) {
         sawBlockSeparator = true;
       }
     } else {
-      if (!activeFenceCharacter && sawBlockSeparator) {
-        const joined = currentLines.join("\n");
-        if (joined.length > 0) {
-          blocks.push(joined);
-        }
-        currentLines = [];
+      if (!insideProtectedBlock && sawBlockSeparator) {
+        flushCurrentBlock();
         sawBlockSeparator = false;
         currentBlockStartOffset = lineStart;
       } else if (currentLines.length === 0) {
@@ -52,17 +119,16 @@ function scanMarkdownBlocks(text: string): {
 
       currentLines.push(line);
 
-      const fenceDelimiter = getFenceDelimiter(line);
-      if (fenceDelimiter) {
-        if (!activeFenceCharacter) {
-          activeFenceCharacter = fenceDelimiter[0] as "`" | "~";
-          activeFenceLength = fenceDelimiter.length;
-        } else if (
-          fenceDelimiter[0] === activeFenceCharacter &&
-          fenceDelimiter.length >= activeFenceLength
-        ) {
-          activeFenceCharacter = null;
-          activeFenceLength = 0;
+      if (activeMath !== null) {
+        if (closesDisplayMath(line, activeMath)) {
+          activeMath = null;
+        }
+      } else {
+        const nextFence = updateFenceState(line, activeFenceCharacter, activeFenceLength);
+        activeFenceCharacter = nextFence.char;
+        activeFenceLength = nextFence.length;
+        if (!nextFence.matched && !activeFenceCharacter) {
+          activeMath = getOpeningDisplayMath(line);
         }
       }
     }
@@ -74,10 +140,7 @@ function scanMarkdownBlocks(text: string): {
   }
 
   if (currentLines.length > 0) {
-    const joined = currentLines.join("\n");
-    if (joined.length > 0) {
-      blocks.push(joined);
-    }
+    flushCurrentBlock();
   }
 
   return { blocks, lastBlockStartOffset: currentBlockStartOffset };

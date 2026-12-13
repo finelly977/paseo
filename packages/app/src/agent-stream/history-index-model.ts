@@ -20,6 +20,7 @@ export interface ConversationHistoryIndexEntry {
   messageId?: string;
   clientMessageId?: string;
   loadedId?: string;
+  nativeTurnId?: string;
 }
 
 export function getHistoryIndexEntryKey(entry: ConversationHistoryIndexEntry): string {
@@ -109,6 +110,7 @@ export function buildConversationHistoryIndex(
       ...(item.messageId ? { messageId: item.messageId } : {}),
       ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
       ...(item.timelineCursor ? { seqStart: item.timelineCursor.seq } : {}),
+      ...(item.nativeTurnId !== undefined ? { nativeTurnId: item.nativeTurnId } : {}),
     });
   }
   return entries;
@@ -262,17 +264,10 @@ function indexUnsequencedHistory(
   return { summaryAliasCount, unsequencedByAlias };
 }
 
-/**
- * 把 server 会话索引（可能滞后）与本地已加载消息合并成轨道条目。
- * server 索引提供完整历史，本地提供比索引更新的消息（含尚未确认的投影消息）。
- */
-export function mergeConversationHistoryIndexEntries(params: {
+function matchHistoryIndexSummaries(params: {
   summaries: readonly ConversationHistoryIndexEntry[];
   loaded: readonly ConversationHistoryIndexEntry[];
-}): ConversationHistoryIndexEntry[] {
-  if (params.summaries.length === 0) {
-    return [...params.loaded];
-  }
+}) {
   const loadedBySeq = new Map(
     params.loaded.flatMap((entry) =>
       entry.seqStart === undefined ? [] : ([[entry.seqStart, entry]] as const),
@@ -283,7 +278,7 @@ export function mergeConversationHistoryIndexEntries(params: {
     params.summaries,
     params.loaded,
   );
-  const adopted = new Set<ConversationHistoryIndexEntry>();
+  const adopted = new Map<ConversationHistoryIndexEntry, number>();
   for (const entry of params.summaries) {
     let loaded = entry.seqStart === undefined ? undefined : loadedBySeq.get(entry.seqStart);
     if (!loaded) {
@@ -299,36 +294,52 @@ export function mergeConversationHistoryIndexEntries(params: {
         }
       }
     }
-    if (loaded) adopted.add(loaded);
+    if (loaded) adopted.set(loaded, indexed.length);
     indexed.push(loaded ? { ...entry, id: loaded.id, loadedId: loaded.id } : entry);
   }
+  return { indexed, adopted };
+}
+
+/** 原生分页与规范增量的覆盖范围不同，用双方都能定位的消息对齐顺序。 */
+export function mergeConversationHistoryIndexEntries(params: {
+  summaries: readonly ConversationHistoryIndexEntry[];
+  loaded: readonly ConversationHistoryIndexEntry[];
+}): ConversationHistoryIndexEntry[] {
+  if (params.summaries.length === 0) {
+    return params.loaded.map((entry, sourceIndex) => Object.assign({}, entry, { sourceIndex }));
+  }
+  const { indexed, adopted } = matchHistoryIndexSummaries(params);
   const newestIndexedSeq = indexed.at(-1)?.seqStart ?? -1;
   const indexedIds = new Set(indexed.map((entry) => entry.id));
-  // 没有 timeline 游标的本地条目可能是尚未确认的投影消息，也可能是已进入
-  // server 索引的历史消息（旧会话恢复时游标缺失）。只有本地尾部连续无游标段
-  // 才可能比索引新；中间的无游标条目要么已被索引采用，要么等索引刷新后由
-  // summaries 提供，直接跳过避免与 indexed 重复。
-  const liveEntries = params.loaded.filter((entry, index) => {
-    if (adopted.has(entry)) return false;
-    if (entry.seqStart !== undefined) {
-      return entry.seqStart > newestIndexedSeq;
+
+  // 从尾部往前归并：服务端可能只有最近几轮，早于匹配点的原生消息不能排到它们后面。
+  const reversed: ConversationHistoryIndexEntry[] = [];
+  let nextSummary = indexed.length - 1;
+  let insideIndexedRange = false;
+  for (let i = params.loaded.length - 1; i >= 0; i--) {
+    const entry = params.loaded[i];
+    if (entry.seqStart !== undefined && entry.seqStart <= newestIndexedSeq) {
+      insideIndexedRange = true;
     }
-    if (indexedIds.has(entry.id)) {
-      return false;
+    const matched = adopted.get(entry);
+    if (matched !== undefined) {
+      while (nextSummary >= matched) reversed.push(indexed[nextSummary--]);
+    } else if (entry.seqStart !== undefined) {
+      if (entry.seqStart > newestIndexedSeq) reversed.push(entry);
+    } else if (
+      !indexedIds.has(entry.id) &&
+      (entry.nativeTurnId !== undefined || !insideIndexedRange)
+    ) {
+      // 原生页没有规范游标；其他无游标项仍只接纳尾部尚未确认的输入。
+      reversed.push(entry);
     }
-    for (let next = index + 1; next < params.loaded.length; next += 1) {
-      const nextSeq = params.loaded[next]?.seqStart;
-      if (nextSeq !== undefined && nextSeq <= newestIndexedSeq) {
-        return false;
-      }
-    }
-    return true;
-  });
-  const reindexed: ConversationHistoryIndexEntry[] = [];
-  for (const [sourceIndex, entry] of [...indexed, ...liveEntries].entries()) {
-    reindexed.push({ ...entry, sourceIndex });
   }
-  return reindexed;
+  while (nextSummary >= 0) reversed.push(indexed[nextSummary--]);
+  const ordered: ConversationHistoryIndexEntry[] = [];
+  for (let i = reversed.length - 1; i >= 0; i--) {
+    ordered.push({ ...reversed[i], sourceIndex: ordered.length });
+  }
+  return ordered;
 }
 
 /** 相邻刻度的固定像素间距：与历史条数无关，短会话也保持紧凑。 */

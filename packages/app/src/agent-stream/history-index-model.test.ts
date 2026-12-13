@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StreamItem } from "@/types/stream";
+import { nativeHistoryItems } from "@/timeline/native-history";
 import type { ConversationHistoryIndexEntry } from "./history-index-model";
 import {
   buildConversationHistoryIndex,
@@ -50,6 +51,72 @@ function assistant(id: string, text: string): StreamItem {
 }
 
 describe("conversation history index model", () => {
+  it("原生历史有 35 轮、增量索引只有最后两轮时，刻度按正文顺序排列", () => {
+    const turns = Array.from({ length: 35 }, (_, i) => {
+      const n = i + 1;
+      return {
+        id: `turn-${n}`,
+        status: "completed" as const,
+        startedAt: n,
+        durationMs: 100,
+        error: null,
+        items: [
+          {
+            type: "user_message" as const,
+            messageId: `native-${n}`,
+            clientMessageId: `submit-${n}`,
+            text: `问题 ${n}`,
+          },
+          { type: "assistant_message" as const, messageId: `reply-${n}`, text: `回答 ${n}` },
+        ],
+      };
+    });
+    const items = nativeHistoryItems(
+      { readId: "thread", cursor: null, nextCursor: null, turns },
+      null,
+    );
+    const loaded = buildConversationHistoryIndex(items);
+    const summaries = buildConversationHistoryIndexFromSummaries(
+      [34, 35].map((n) => ({
+        messageId: `submit-${n}`,
+        clientMessageId: `submit-${n}`,
+        seqStart: n * 100,
+        text: `问题 ${n}`,
+        assistantPreview: `回答 ${n}`,
+      })),
+    );
+    const entries = mergeConversationHistoryIndexEntries({ loaded, summaries });
+    expect(entries.map((entry) => entry.title)).toEqual(loaded.map((entry) => entry.title));
+    const owners = buildHistoryIndexItemOwners(items, entries);
+    for (const n of [33, 34, 35]) {
+      const marker = entries[n - 1];
+      expect(marker.sourceIndex).toBe(n - 1);
+      expect(owners.get(`reply-${n}`)).toBe(marker);
+      expect(matchesHistoryIndexEntry(loaded[n - 1], marker)).toBe(true);
+    }
+    expect(entries[34]).toMatchObject({ seqStart: 3500, loadedId: "native-35" });
+  });
+
+  it("带游标的实时消息不挤掉之前的原生轮次，补页与待确认输入仍按顺序保留", () => {
+    const loaded = buildConversationHistoryIndex([
+      { ...user("native", "原生轮次"), nativeTurnId: "thread-turn" },
+      assistant("answer", "原生回答"),
+      { ...user("live", "已确认"), timelineCursor: { epoch: "epoch", seq: 42 } },
+      user("pending", "待确认"),
+    ]);
+    const merged = mergeConversationHistoryIndexEntries({
+      summaries: [summaryEntry("unloaded", 3), summaryEntry("live", 42)],
+      loaded,
+    });
+    expect(merged.map((entry) => entry.id)).toEqual(["unloaded", "native", "live", "pending"]);
+    expect(merged.map((entry) => entry.sourceIndex)).toEqual([0, 1, 2, 3]);
+    expect(
+      mergeConversationHistoryIndexEntries({ summaries: [], loaded }).map(
+        (entry) => entry.sourceIndex,
+      ),
+    ).toEqual([0, 1, 2]);
+  });
+
   it("长过程正文归属本轮刻度，用户气泡不在虚拟窗口时也不跳过多轮", () => {
     const items: StreamItem[] = [
       user("first", "第一轮"),

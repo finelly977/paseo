@@ -26,6 +26,12 @@
       "node": "./dist/cloudflare-adapter.js",
       "import": "./src/cloudflare-adapter.ts",
       "default": "./src/cloudflare-adapter.ts"
+    },
+    "./node": {
+      "types": "./dist/node-server.d.ts",
+      "node": "./dist/node-server.js",
+      "import": "./src/node-server.ts",
+      "default": "./src/node-server.ts"
     }
   },
   "publishConfig": {
@@ -34,6 +40,7 @@
   "scripts": {
     "clean": "node ../../scripts/clean-package-dist.mjs",
     "build": "tsc -p tsconfig.json --incremental false",
+    "start:node": "node dist/node-cli.js",
     "build:clean": "npm run clean && npm run build",
     "prepack": "npm run build:clean",
     "typecheck": "tsgo --noEmit",

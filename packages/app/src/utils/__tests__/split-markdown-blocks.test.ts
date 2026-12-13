@@ -132,4 +132,42 @@ describe("splitMarkdownBlocks", () => {
     expect(reset.blocks).toEqual(["全新短文本"]);
     expect(reset.stableBlockCount).toBe(0);
   });
+
+  it("包含内部空行的块级数学公式保持为完整块，且不误锁普通转义方括号", () => {
+    const sample = [
+      "原题要求证明：",
+      "\\[",
+      "P(Q)=5-Q,",
+      "",
+      "\\tilde c(q)=q+2\\max\\{q-1,0\\}",
+      "\\]",
+      "",
+      "$$",
+      "a = 1",
+      "",
+      "b = 2",
+      "$$",
+      "",
+      "\\[1] 普通引用编号",
+      "",
+      "下一段正常切分",
+    ].join("\n");
+
+    const expected = [
+      "原题要求证明：\n\\[\nP(Q)=5-Q,\n\n\\tilde c(q)=q+2\\max\\{q-1,0\\}\n\\]",
+      "$$\na = 1\n\nb = 2\n$$",
+      "\\[1] 普通引用编号",
+      "下一段正常切分",
+    ];
+    expect(splitMarkdownBlocks(sample)).toEqual(expected);
+
+    let state: IncrementalMarkdownBlocksState | null = null;
+    for (let len = 1; len <= sample.length; len += 2) {
+      const prefix = sample.slice(0, len);
+      state = splitMarkdownBlocksIncremental(state, prefix);
+      expect(state.blocks).toEqual(splitMarkdownBlocks(prefix));
+    }
+    state = splitMarkdownBlocksIncremental(state, sample);
+    expect(state.blocks).toEqual(expected);
+  });
 });

@@ -27,6 +27,7 @@ import { HighlightedCodeBlock } from "@/components/highlighted-code-block";
 import { MarkdownFenceBlock } from "@/components/markdown/fence";
 import { MarkdownParagraphView, MarkdownTextSpan } from "@/components/markdown-text";
 import { createMarkdownTableRules } from "./table";
+import { createMarkdownMathRules } from "./math";
 import { getMarkdownListMarker, getMarkdownListSpacing } from "@/utils/markdown-list";
 import { markdownNodeContainsType } from "@/utils/markdown-ast";
 import { createMarkdownParser } from "@/utils/markdown-parser";
@@ -555,6 +556,7 @@ function getMarkdownLinkHref(node: ASTNode): string {
 export function createSharedMarkdownRules(): RenderRules {
   return {
     ...createMarkdownTableRules(),
+    ...createMarkdownMathRules(),
     text: (
       node: ASTNode,
       _children: ReactNode[],

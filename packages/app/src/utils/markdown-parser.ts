@@ -1,4 +1,5 @@
 import MarkdownIt from "markdown-it";
+import { markdownMathPlugin } from "@/utils/markdown-math-plugin";
 
 /**
  * 应用 Markdown 解析规则的唯一入口。
@@ -10,6 +11,16 @@ import MarkdownIt from "markdown-it";
  * `linkify` 保留为参数：对话和默认渲染器会链接裸 URL，计划卡片保持纯文本；
  * 是否统一这项交互需要单独决策。
  */
-export function createMarkdownParser({ linkify }: { linkify: boolean }): MarkdownIt {
-  return new MarkdownIt({ html: false, linkify });
+export function createMarkdownParser({
+  linkify,
+  math = true,
+}: {
+  linkify: boolean;
+  math?: boolean;
+}): MarkdownIt {
+  const parser = new MarkdownIt({ html: false, linkify });
+  if (math) {
+    parser.use(markdownMathPlugin);
+  }
+  return parser;
 }
