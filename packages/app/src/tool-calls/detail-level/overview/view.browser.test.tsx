@@ -20,14 +20,22 @@ vi.mock("@/components/message", () => ({
     isExpanded,
     onToggle,
     renderDetails,
+    hideChevron,
+    trailingChevron,
   }: {
     testID?: string;
     label: string;
     isExpanded: boolean;
     onToggle?: () => void;
     renderDetails?: () => React.ReactNode;
+    hideChevron?: boolean;
+    trailingChevron?: boolean;
   }) => (
-    <div data-testid={testID}>
+    <div
+      data-testid={testID}
+      data-hide-chevron={hideChevron ? "true" : "false"}
+      data-trailing-chevron={trailingChevron ? "true" : "false"}
+    >
       <button type="button" data-group-toggle aria-expanded={isExpanded} onClick={onToggle}>
         {label}
       </button>
@@ -199,9 +207,12 @@ test("过程折叠汇总思考与命令、高度受限、新增步骤动态滑�
       throw new Error("缺少过程折叠标题、遮罩、滚动容器或操作按钮");
     }
 
-    // 标题同时汇总命令数与思考次数。
+    // 标题同时汇总命令数与思考次数，且不显示展开/收起箭头。
     expect(toggle.textContent).toContain("运行了 10 个命令");
     expect(toggle.textContent).toContain("思考了 10 次");
+    const groupRoot = host.querySelector<HTMLElement>('[data-testid="tool-call-group"]');
+    expect(groupRoot?.dataset.hideChevron).toBe("true");
+    expect(groupRoot?.dataset.trailingChevron).toBe("false");
 
     // 展开高度受最大高度上限约束，并在打开时滑至最新条目且顶部呈现柔和渐变淡出。
     expect(scroll.clientHeight).toBeLessThanOrEqual(TOOL_CALL_GROUP_MAX_HEIGHT);

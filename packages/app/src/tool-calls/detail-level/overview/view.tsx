@@ -332,7 +332,7 @@ export const OverviewToolCallGroupView = memo(function OverviewToolCallGroupView
           testID="tool-call-group"
           label={aggregateSummary}
           icon={headerIcon}
-          trailingChevron
+          hideChevron
           isLoading={group.isLoading && executionActive}
           isExpanded={false}
           isLastInSequence={isLastInSequence}
@@ -363,7 +363,7 @@ export const OverviewToolCallGroupView = memo(function OverviewToolCallGroupView
       onToggle={toggle}
       renderDetails={renderDetails}
       borderlessWhenExpanded
-      trailingChevron
+      hideChevron
     />
   );
 });

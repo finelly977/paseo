@@ -3,9 +3,12 @@ import { ScrollView, View } from "react-native";
 import {
   DndContext,
   closestCenter,
+  pointerWithin,
   KeyboardSensor,
+  MeasuringStrategy,
   MouseSensor,
   TouchSensor,
+  type CollisionDetection,
   type Modifier,
   useSensor,
   useSensors,
@@ -28,6 +31,34 @@ const restrictToVerticalAxis: Modifier = ({ transform }) => ({
 });
 
 const DND_MODIFIERS = [restrictToVerticalAxis];
+const DND_MEASURING = {
+  droppable: {
+    strategy: MeasuringStrategy.Always,
+  },
+};
+// 变高列表（如展开的分组、项目）使用指针坐标做命中判定：
+// 避免被拖项初始高度较大或拖动后临时收起时，旧 collisionRect 中心滞后导致拖到目标上却不换位。
+const pointerAwareCollisionDetection: CollisionDetection = (args) => {
+  if (!args.pointerCoordinates) {
+    return closestCenter(args);
+  }
+  const pointerHits = pointerWithin(args);
+  if (pointerHits.length > 0) {
+    return pointerHits;
+  }
+  const { x, y } = args.pointerCoordinates;
+  return closestCenter({
+    ...args,
+    collisionRect: {
+      top: y,
+      bottom: y,
+      left: x,
+      right: x,
+      width: 0,
+      height: 0,
+    },
+  });
+};
 const DRAG_ACTIVATION_CONFIG = {
   movementDistance: 6,
   touchHoldDelayMs: 180,
@@ -192,7 +223,8 @@ export function DraggableList<T>({
           {items.length === 0 && ListEmptyComponent}
           <DndContext
             sensors={sensors}
-            collisionDetection={closestCenter}
+            collisionDetection={pointerAwareCollisionDetection}
+            measuring={DND_MEASURING}
             modifiers={DND_MODIFIERS}
             onDragStart={handlers.onDragStart}
             onDragCancel={handlers.onDragCancel}
@@ -223,7 +255,8 @@ export function DraggableList<T>({
           {items.length === 0 && ListEmptyComponent}
           <DndContext
             sensors={sensors}
-            collisionDetection={closestCenter}
+            collisionDetection={pointerAwareCollisionDetection}
+            measuring={DND_MEASURING}
             modifiers={DND_MODIFIERS}
             onDragStart={handlers.onDragStart}
             onDragCancel={handlers.onDragCancel}

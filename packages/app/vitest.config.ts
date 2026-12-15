@@ -49,6 +49,11 @@ export default defineConfig({
             "react-i18next",
             "katex",
             "react-native-markdown-display",
+            "@dnd-kit/core",
+            "@dnd-kit/sortable",
+            "@dnd-kit/utilities",
+            "@react-native-async-storage/async-storage",
+            "expo-crypto",
           ],
           esbuildOptions: {
             jsx: "automatic",

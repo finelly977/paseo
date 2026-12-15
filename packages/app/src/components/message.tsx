@@ -2793,6 +2793,7 @@ export const TodoListCard = memo(function TodoListCard({
       onToggle={handleToggle}
       renderDetails={renderDetails}
       disableOuterSpacing={disableOuterSpacing}
+      hideChevron
     />
   );
 });
@@ -3742,8 +3743,7 @@ export const ToolCall = memo(function ToolCall({
     <ExpandableBadge
       testID="tool-call-badge"
       borderlessWhenExpanded
-      trailingChevron
-      hideChevron={isCommand}
+      hideChevron
       label={
         isCommand ? (presentation.summary ?? presentation.displayName) : presentation.displayName
       }
