@@ -1,6 +1,7 @@
-import { router, usePathname } from "expo-router";
+import { router, usePathname, type Href } from "expo-router";
 import {
   Calendar,
+  Columns3,
   FolderPlus,
   History,
   Home,
@@ -59,6 +60,8 @@ import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { useHosts } from "@/runtime/host-runtime";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useWorkspace } from "@/stores/session-store-hooks";
+import { useSessionStore } from "@/stores/session-store";
+import { deriveTaskBoardBadgeCounts } from "@/tasks-board/model";
 import { usePanelStore } from "@/stores/panel-store";
 import { useOwnsWindowChromeCorner, WindowChromeSafeArea } from "@/utils/desktop-window";
 import { useCloseAgentListGesture } from "@/mobile-panels/gestures";
@@ -68,6 +71,7 @@ import {
   buildNewWorkspaceRoute,
   buildSchedulesRoute,
   buildSessionsRoute,
+  buildTasksRoute,
   buildSettingsAddHostRoute,
   buildSettingsHostSectionRoute,
   buildSettingsRoute,
@@ -148,6 +152,7 @@ interface SidebarLabels {
   settings: string;
   sessions: string;
   schedules: string;
+  tasks: string;
   plugins: string;
   closeSidebar: string;
 }
@@ -158,6 +163,7 @@ interface MobileSidebarProps extends SidebarSharedProps {
   closeSidebar: () => void;
   handleViewMoreNavigate: () => void;
   handleViewSchedulesNavigate: () => void;
+  handleViewTasksNavigate: () => void;
 }
 
 interface DesktopSidebarProps extends SidebarSharedProps {
@@ -165,6 +171,7 @@ interface DesktopSidebarProps extends SidebarSharedProps {
   active: boolean;
   handleViewMore: () => void;
   handleViewSchedules: () => void;
+  handleViewTasks: () => void;
 }
 
 export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boolean }) {
@@ -262,6 +269,10 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
     router.push(buildSchedulesRoute());
   }, []);
 
+  const handleViewTasksNavigate = useCallback(() => {
+    router.push(buildTasksRoute() as Href);
+  }, []);
+
   const newWorkspaceKeys = useShortcutKeys("new-workspace");
   const labels = useMemo(
     (): SidebarLabels => ({
@@ -270,6 +281,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
       hosts: t("sidebar.actions.hosts"),
       home: t("sidebar.actions.home"),
       settings: t("sidebar.actions.settings"),
+      tasks: t("sidebar.sections.tasks"),
       sessions: t("sidebar.sections.sessions"),
       schedules: t("sidebar.sections.schedules"),
       plugins: t("sidebar.sections.plugins"),
@@ -313,6 +325,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
           handleOpenHostSettings={handleOpenHostSettingsMobile}
           handleViewMoreNavigate={handleViewMoreNavigate}
           handleViewSchedulesNavigate={handleViewSchedulesNavigate}
+          handleViewTasksNavigate={handleViewTasksNavigate}
         />
       </RetainedPanelActivity>
     );
@@ -331,6 +344,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
         handleOpenHostSettings={handleOpenHostSettingsDesktop}
         handleViewMore={handleViewMoreNavigate}
         handleViewSchedules={handleViewSchedulesNavigate}
+        handleViewTasks={handleViewTasksNavigate}
       />
     </RetainedPanelActivity>
   );
@@ -581,12 +595,22 @@ const SidebarNewWorkspaceHeaderRow = memo(function SidebarNewWorkspaceHeaderRow(
 interface SidebarQuickNavItemProps {
   icon: typeof FolderPlus;
   label: string;
+  tooltipLabel?: string;
+  badgeTone?: "warning" | "running" | "success" | null;
   isActive: boolean;
   onPress: () => void;
   testID: string;
 }
 
-function SidebarQuickNavItem({ icon, label, isActive, onPress, testID }: SidebarQuickNavItemProps) {
+function SidebarQuickNavItem({
+  icon,
+  label,
+  tooltipLabel,
+  badgeTone = null,
+  isActive,
+  onPress,
+  testID,
+}: SidebarQuickNavItemProps) {
   const buttonStyle = useCallback(
     ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
       styles.quickNavItem,
@@ -605,7 +629,7 @@ function SidebarQuickNavItem({ icon, label, isActive, onPress, testID }: Sidebar
           nativeID={testID}
           accessible
           accessibilityRole="button"
-          accessibilityLabel={label}
+          accessibilityLabel={tooltipLabel ?? label}
           aria-current={isActive ? "page" : undefined}
           style={buttonStyle}
         >
@@ -613,13 +637,25 @@ function SidebarQuickNavItem({ icon, label, isActive, onPress, testID }: Sidebar
             const isHighlighted = isActive || Boolean(hovered);
             return (
               <>
-                <ThemedSidebarIcon
-                  icon={icon}
-                  size={ICON_SIZE.sm}
-                  strokeWidth={1.75}
-                  tone={isHighlighted ? "foreground" : "muted"}
-                  uniProps={sidebarIconColorMapping}
-                />
+                <View style={styles.quickNavIconSlot}>
+                  <ThemedSidebarIcon
+                    icon={icon}
+                    size={ICON_SIZE.sm}
+                    strokeWidth={1.75}
+                    tone={isHighlighted ? "foreground" : "muted"}
+                    uniProps={sidebarIconColorMapping}
+                  />
+                  {badgeTone ? (
+                    <View
+                      style={[
+                        styles.quickNavBadgeDot,
+                        badgeTone === "warning" && styles.quickNavBadgeWarning,
+                        badgeTone === "running" && styles.quickNavBadgeRunning,
+                        badgeTone === "success" && styles.quickNavBadgeSuccess,
+                      ]}
+                    />
+                  ) : null}
+                </View>
                 <Text
                   numberOfLines={1}
                   style={[
@@ -636,7 +672,7 @@ function SidebarQuickNavItem({ icon, label, isActive, onPress, testID }: Sidebar
         </Pressable>
       </TooltipTrigger>
       <TooltipContent side="bottom" align="center" offset={6}>
-        <IconTooltipContent label={label} />
+        <IconTooltipContent label={tooltipLabel ?? label} />
       </TooltipContent>
     </Tooltip>
   );
@@ -644,24 +680,60 @@ function SidebarQuickNavItem({ icon, label, isActive, onPress, testID }: Sidebar
 
 function SidebarQuickNavRow({
   labels,
+  isTasksActive,
   isSessionsActive,
   isSchedulesActive,
   isPluginsActive,
+  onViewTasks,
   onViewMore,
   onViewSchedules,
   onViewPlugins,
 }: {
-  labels: Pick<SidebarLabels, "sessions" | "schedules" | "plugins">;
+  labels: Pick<SidebarLabels, "tasks" | "sessions" | "schedules" | "plugins">;
+  isTasksActive: boolean;
   isSessionsActive: boolean;
   isSchedulesActive: boolean;
   isPluginsActive: boolean;
+  onViewTasks: () => void;
   onViewMore: () => void;
   onViewSchedules: () => void;
   onViewPlugins: () => void;
 }) {
+  const { t } = useTranslation();
+  const sessions = useSessionStore((state) => state.sessions);
+  const badgeCounts = useMemo(() => deriveTaskBoardBadgeCounts(sessions), [sessions]);
+  const tasksBadgeTone = useMemo(() => {
+    if (badgeCounts.waiting > 0) return "warning" as const;
+    if (badgeCounts.running > 0) return "running" as const;
+    if (badgeCounts.review > 0) return "success" as const;
+    return null;
+  }, [badgeCounts.review, badgeCounts.running, badgeCounts.waiting]);
+  const tasksTooltipLabel = useMemo(() => {
+    const parts: string[] = [];
+    if (badgeCounts.waiting > 0) {
+      parts.push(`${badgeCounts.waiting} ${t("tasksBoard.lanes.waiting")}`);
+    }
+    if (badgeCounts.running > 0) {
+      parts.push(`${badgeCounts.running} ${t("tasksBoard.lanes.running")}`);
+    }
+    if (badgeCounts.review > 0) {
+      parts.push(`${badgeCounts.review} ${t("tasksBoard.lanes.review")}`);
+    }
+    return parts.length > 0 ? `${labels.tasks} · ${parts.join(" · ")}` : labels.tasks;
+  }, [badgeCounts.review, badgeCounts.running, badgeCounts.waiting, labels.tasks, t]);
+
   return (
     <View style={styles.quickNavInset} dataSet={COMPACT_LABEL_DATASET}>
       <View style={styles.quickNavRow} testID="sidebar-quick-nav">
+        <SidebarQuickNavItem
+          icon={Columns3}
+          label={labels.tasks}
+          tooltipLabel={tasksTooltipLabel}
+          badgeTone={tasksBadgeTone}
+          isActive={isTasksActive}
+          onPress={onViewTasks}
+          testID="sidebar-tasks"
+        />
         <SidebarQuickNavItem
           icon={History}
           label={labels.sessions}
@@ -774,12 +846,19 @@ function MobileSidebar({
   closeSidebar,
   handleViewMoreNavigate,
   handleViewSchedulesNavigate,
+  handleViewTasksNavigate,
 }: MobileSidebarProps) {
   const pathname = usePathname();
   const hasActiveHostFilter = useSidebarViewStore((state) => state.hostFilters.length > 0);
+  const isTasksActive = pathname.includes("/tasks");
   const isSessionsActive = pathname.includes("/sessions");
   const isSchedulesActive = pathname.includes("/schedules");
   const { gesture: closeGesture, gestureRef: closeGestureRef } = useCloseAgentListGesture();
+
+  const handleViewTasks = useCallback(() => {
+    closeSidebar();
+    handleViewTasksNavigate();
+  }, [closeSidebar, handleViewTasksNavigate]);
 
   const handleViewMore = useCallback(() => {
     closeSidebar();
@@ -843,9 +922,11 @@ function MobileSidebar({
           </WindowChromeSafeArea>
           <SidebarQuickNavRow
             labels={labels}
+            isTasksActive={isTasksActive}
             isSessionsActive={isSessionsActive}
             isSchedulesActive={isSchedulesActive}
             isPluginsActive={pathname.includes("/codex-plugins")}
+            onViewTasks={handleViewTasks}
             onViewMore={handleViewMore}
             onViewSchedules={handleViewSchedules}
             onViewPlugins={handleViewPlugins}
@@ -917,10 +998,12 @@ function DesktopSidebar({
   active,
   handleViewMore,
   handleViewSchedules,
+  handleViewTasks,
 }: DesktopSidebarProps) {
   const ownsTopLeft = useOwnsWindowChromeCorner("top-left");
   const pathname = usePathname();
   const hasActiveHostFilter = useSidebarViewStore((state) => state.hostFilters.length > 0);
+  const isTasksActive = pathname.includes("/tasks");
   const isSessionsActive = pathname.includes("/sessions");
   const isSchedulesActive = pathname.includes("/schedules");
   const handleViewPlugins = useCallback(() => router.push("/codex-plugins"), []);
@@ -1006,9 +1089,11 @@ function DesktopSidebar({
             />
             <SidebarQuickNavRow
               labels={labels}
+              isTasksActive={isTasksActive}
               isSessionsActive={isSessionsActive}
               isSchedulesActive={isSchedulesActive}
               isPluginsActive={pathname.includes("/codex-plugins")}
+              onViewTasks={handleViewTasks}
               onViewMore={handleViewMore}
               onViewSchedules={handleViewSchedules}
               onViewPlugins={handleViewPlugins}
@@ -1175,9 +1260,33 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: theme.spacing[1.5],
-    paddingHorizontal: theme.spacing[1],
+    gap: 4,
+    paddingHorizontal: 4,
     borderRadius: theme.borderRadius.md,
+  },
+  quickNavIconSlot: {
+    position: "relative",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  quickNavBadgeDot: {
+    position: "absolute",
+    top: -2,
+    right: -3,
+    width: 6,
+    height: 6,
+    borderRadius: 9999,
+    borderWidth: 1,
+    borderColor: theme.colors.surfaceSidebar,
+  },
+  quickNavBadgeWarning: {
+    backgroundColor: theme.colors.statusWarning,
+  },
+  quickNavBadgeRunning: {
+    backgroundColor: theme.colors.accent,
+  },
+  quickNavBadgeSuccess: {
+    backgroundColor: theme.colors.statusSuccess,
   },
   quickNavItemHovered: {
     backgroundColor: theme.colors.surfaceSidebarHover,

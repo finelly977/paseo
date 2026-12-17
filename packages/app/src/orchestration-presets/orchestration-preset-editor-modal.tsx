@@ -23,6 +23,10 @@ import {
   formatThinkingOptionLabel,
   sortThinkingOptions,
 } from "@/composer/agent-controls/utils";
+import {
+  formatModelChoiceLabel,
+  resolveModelUpstreamProvider,
+} from "@/provider-selection/provider-selection";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -150,13 +154,18 @@ function buildModelOptions(input: {
     }
   }
 
-  for (const model of entry?.models ?? []) {
+  const models = entry?.models ?? [];
+  const multiSupplier =
+    new Set(models.map((item) => resolveModelUpstreamProvider(item)).filter(Boolean)).size >= 2;
+  for (const model of models) {
     if (seen.has(model.id)) continue;
     seen.add(model.id);
+    const upstreamProvider = resolveModelUpstreamProvider(model);
+    const baseLabel = model.label || model.id;
     options.push({
       id: model.id,
       value: model.id,
-      label: model.label || model.id,
+      label: formatModelChoiceLabel({ modelLabel: baseLabel, upstreamProvider }, multiSupplier),
       description: model.label && model.label !== model.id ? model.id : undefined,
     });
   }

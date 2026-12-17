@@ -1,4 +1,5 @@
 import { ModelLibraryList } from "@/model-library/model-list";
+import { ModelSupplierFilter } from "@/model-library/supplier-filter";
 import { useModelLibrary, type ModelLibrary } from "@/model-library/use-model-library";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import {
@@ -22,8 +23,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+  collectUpstreamProviders,
   filterAndRankModelRows,
   getAllProviderModelRows,
+  getProviderModelRows,
   type ProviderSelectorProvider,
 } from "@/provider-selection/provider-selection";
 import { COMPACT_LABEL_DATASET } from "@/styles/compact-label";
@@ -111,6 +114,7 @@ function ModelChoices({
   providers,
   query,
   favoritesOnly,
+  selectedSupplier,
   controls,
   library,
 }: {
@@ -118,6 +122,7 @@ function ModelChoices({
   providers: ProviderSelectorProvider[];
   query: string;
   favoritesOnly: boolean;
+  selectedSupplier: string | null;
   controls: Controls;
   library: ModelLibrary;
 }) {
@@ -126,8 +131,11 @@ function ModelChoices({
   const rows = useMemo(() => {
     let entries = providers;
     if (!favoritesOnly) entries = active ? [active] : [];
-    return filterAndRankModelRows(getAllProviderModelRows(entries), query.trim().toLowerCase());
-  }, [active, favoritesOnly, providers, query]);
+    const scopedRows = getAllProviderModelRows(entries).filter(
+      (row) => favoritesOnly || !selectedSupplier || row.upstreamProvider === selectedSupplier,
+    );
+    return filterAndRankModelRows(scopedRows, query.trim().toLowerCase());
+  }, [active, favoritesOnly, providers, query, selectedSupplier]);
   const retry = useCallback(() => {
     if (active) onRetryModelProvider?.(active.id);
   }, [active, onRetryModelProvider]);
@@ -159,6 +167,7 @@ function ModelChoices({
       catalogRows={catalogRows}
       library={library}
       favoritesOnly={favoritesOnly}
+      hideUpstreamSupplier={!favoritesOnly && Boolean(selectedSupplier)}
       selectedProvider={controls.provider}
       selectedModel={controls.selectedModelId ?? ""}
       onSelect={controls.handleDesktopModelSelect}
@@ -242,6 +251,7 @@ export function DesktopModelMenuContent({
   const [providerId, setProviderId] = useState(controls.provider);
   const [query, setQuery] = useState("");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [selectedSupplier, setSelectedSupplier] = useState<string | null>(null);
   const library = useModelLibrary(controls.modelSelectorServerId);
   const providers = useMemo(
     () =>
@@ -251,13 +261,21 @@ export function DesktopModelMenuContent({
     [controls.modelSelectorProviders, controls.provider, controls.providerLocked],
   );
   const active = providers.find((entry) => entry.id === providerId) ?? providers[0];
+  const activeSuppliers = useMemo(
+    () => (favoritesOnly || !active ? [] : collectUpstreamProviders(getProviderModelRows(active))),
+    [active, favoritesOnly],
+  );
+  const effectiveSupplier =
+    selectedSupplier && activeSuppliers.includes(selectedSupplier) ? selectedSupplier : null;
   const selectProvider = useCallback((id: string) => {
     setProviderId(id);
     setFavoritesOnly(false);
+    setSelectedSupplier(null);
     setQuery("");
   }, []);
   const showFavorites = useCallback(() => {
     setFavoritesOnly(true);
+    setSelectedSupplier(null);
     setQuery("");
   }, []);
   const { onRetryModelProvider } = controls;
@@ -269,8 +287,13 @@ export function DesktopModelMenuContent({
         library.preferences.favorites.includes(row.favoriteKey),
       ).length
     : getMenuModelCount(active);
+  const showSupplierFilter = activeSuppliers.length >= 2;
   const showSearch =
-    !controls.providerLocked || favoritesOnly || modelCount === null || modelCount > 7;
+    !controls.providerLocked ||
+    favoritesOnly ||
+    showSupplierFilter ||
+    modelCount === null ||
+    modelCount > 7;
   const reservedHeight =
     (controls.canSelectThinking ? 120 : 0) + (orchestration || advanced ? 38 : 0);
   const menuHeight = resolveDesktopModelMenuHeight(height, modelCount, showSearch, reservedHeight);
@@ -318,6 +341,11 @@ export function DesktopModelMenuContent({
                 testID="agent-model-search"
                 style={styles.input}
               />
+              <ModelSupplierFilter
+                suppliers={activeSuppliers}
+                selectedSupplier={effectiveSupplier}
+                onSelectSupplier={setSelectedSupplier}
+              />
               {!favoritesOnly && onRetryModelProvider ? (
                 <MenuChoice
                   id="refresh"
@@ -337,6 +365,7 @@ export function DesktopModelMenuContent({
             library={library}
             query={query}
             favoritesOnly={favoritesOnly}
+            selectedSupplier={effectiveSupplier}
           />
         </View>
       </View>

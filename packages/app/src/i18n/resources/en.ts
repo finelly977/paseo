@@ -1,8 +1,10 @@
 import { audioInputSettings } from "./audio-input-settings";
 import { pluginSettings } from "./plugin-settings";
 import { orchestrationPresetMessages } from "./orchestration-presets";
+import { tasksBoardMessages } from "./tasks-board";
 export const en = {
   audioInput: audioInputSettings["en"],
+  tasksBoard: tasksBoardMessages["en"],
   common: {
     relativeTime: {
       justNow: "just now",
@@ -1107,6 +1109,7 @@ export const en = {
       version: "Paseo {{version}}",
     },
     sections: {
+      tasks: tasksBoardMessages["en"].sidebarLabel,
       sessions: "History",
       schedules: "Schedules",
       plugins: "Plugins",
@@ -2202,6 +2205,7 @@ export const en = {
         toggleRightSidebar: "Toggle right sidebar",
         toggleBothSidebars: "Toggle both sidebars",
         toggleSettings: "Toggle settings",
+        openTasks: tasksBoardMessages["en"].shortcutLabel,
         toggleFocusMode: "Toggle focus mode",
         cycleTheme: "Cycle theme",
         focusMessageInput: "Focus message input",

@@ -125,7 +125,7 @@ function queryRequired(selector: string): HTMLElement {
   return element;
 }
 
-it("分组标题保持紧凑结构字号、三组左缘严格对齐并渲染纵向树形引导线", async () => {
+it("分组标题保持紧凑无数量样式、与项目左缘平齐无缩进，且折叠时才常显内联箭头", async () => {
   mountGroups();
   await expect
     .poll(() => host?.querySelector('[data-testid="sidebar-group-toggle-servers"]'))
@@ -136,8 +136,9 @@ it("分组标题保持紧凑结构字号、三组左缘严格对齐并渲染纵�
   const ungroupedToggle = queryRequired('[data-testid="sidebar-group-toggle-ungrouped"]');
   const archiveToggle = queryRequired('[data-testid="sidebar-group-toggle-archive"]');
   const serversToggle = queryRequired('[data-testid="sidebar-group-toggle-servers"]');
+  const firstProject = queryRequired('[data-testid="mock-project-srv:cliproxy"]');
 
-  // 未分组与自定义分组的左侧折叠标题严格落在同一列
+  // 未分组、自定义分组和成员项目左缘完全平齐，不再额外缩进
   expect(ungroupedToggle.getBoundingClientRect().left).toBeCloseTo(
     archiveToggle.getBoundingClientRect().left,
     0,
@@ -146,18 +147,24 @@ it("分组标题保持紧凑结构字号、三组左缘严格对齐并渲染纵�
     serversToggle.getBoundingClientRect().left,
     0,
   );
+  expect(firstProject.getBoundingClientRect().left).toBeCloseTo(
+    serversToggle.getBoundingClientRect().left,
+    0,
+  );
+
+  // 不再显示数量数字，展开态默认不显示箭头
+  expect(serversToggle.textContent?.trim()).toBe("服务器");
+  expect(host?.querySelector('[data-testid="sidebar-group-chevron-servers"]')).toBeNull();
 
   // 分组名称与空状态不受全局 15px 侧栏字号覆盖，与 15px 项目标题形成清晰层级
   const serverTitle = Array.from(serversToggle.querySelectorAll<HTMLElement>("div,span")).find(
     (el) => el.textContent === "服务器" && el.children.length === 0,
   );
-  const projectTitle = Array.from(
-    queryRequired('[data-testid="mock-project-srv:cliproxy"]').querySelectorAll<HTMLElement>(
-      "div,span",
-    ),
-  ).find((el) => el.textContent === "CLIProxyAPI" && el.children.length === 0);
+  const projectTitle = Array.from(firstProject.querySelectorAll<HTMLElement>("div,span")).find(
+    (el) => el.textContent === "CLIProxyAPI" && el.children.length === 0,
+  );
   const emptyHint = Array.from(
-    queryRequired('[data-testid="sidebar-group-rail-archive"]').querySelectorAll<HTMLElement>(
+    queryRequired('[data-testid="sidebar-group-content-archive"]').querySelectorAll<HTMLElement>(
       "div,span",
     ),
   ).find((el) => el.textContent === "暂无工作区" && el.children.length === 0);
@@ -172,12 +179,11 @@ it("分组标题保持紧凑结构字号、三组左缘严格对齐并渲染纵�
     parseFloat(getComputedStyle(projectTitle!).fontSize),
   );
 
-  // 展开的分组具备 1px 左侧纵向树形引导线，清晰连接所属项目
-  const rail = queryRequired('[data-testid="sidebar-group-rail-servers"]');
-  expect(getComputedStyle(rail).borderLeftWidth).toBe("1px");
-  expect(rail.getBoundingClientRect().left).toBeGreaterThan(
-    serversToggle.getBoundingClientRect().left + 10,
-  );
+  // 收起分组后紧跟名称右侧常显折叠箭头
+  serversToggle.click();
+  await expect
+    .poll(() => host?.querySelector('[data-testid="sidebar-group-chevron-servers"]'))
+    .not.toBeNull();
 });
 
 async function dragGroupHeader(source: HTMLElement, target: HTMLElement): Promise<void> {

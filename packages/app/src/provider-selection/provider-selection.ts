@@ -17,6 +17,8 @@ export interface ProviderSelectionModelRow {
   providerLabel: string;
   modelId: string;
   modelLabel: string;
+  /** 多上游提供方（如 Pi、OMP、OpenCode）中该模型归属的上游供应商标识或名称。 */
+  upstreamProvider?: string;
   description?: string;
   isDefault?: boolean;
 }
@@ -50,20 +52,116 @@ export interface ProviderSelectionReadiness {
   reason?: string;
 }
 
+function readNonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function extractModelIdPrefix(modelId: string): string | undefined {
+  const slashIndex = modelId.indexOf("/");
+  if (slashIndex <= 0) return undefined;
+  const prefix = modelId.slice(0, slashIndex).trim();
+  if (!prefix || prefix.toLowerCase() === "models") return undefined;
+  return prefix;
+}
+
+/**
+ * 从模型元数据（Pi/OMP 的 `metadata.provider`、OpenCode 的 `metadata.providerName`/`providerId`）
+ * 提取上游供应商名称；旧服务端缺少元数据时按需回退到 `<supplier>/<model>` 前缀。
+ */
+export function resolveModelUpstreamProvider(
+  model: AgentModelDefinition,
+  allowIdPrefixFallback = false,
+): string | undefined {
+  const metadata = model.metadata;
+  if (metadata) {
+    const fromMetadata =
+      readNonEmptyString(metadata.providerName) ??
+      readNonEmptyString(metadata.provider) ??
+      readNonEmptyString(metadata.providerId);
+    if (fromMetadata) {
+      return fromMetadata;
+    }
+  }
+  return allowIdPrefixFallback ? extractModelIdPrefix(model.id) : undefined;
+}
+
+export function collectUpstreamProviders(rows: readonly ProviderSelectionModelRow[]): string[] {
+  const seen = new Set<string>();
+  const suppliers: string[] = [];
+  for (const row of rows) {
+    if (!row.upstreamProvider || seen.has(row.upstreamProvider)) continue;
+    seen.add(row.upstreamProvider);
+    suppliers.push(row.upstreamProvider);
+  }
+  return suppliers;
+}
+
+type ModelLabel = Pick<ProviderSelectionModelRow, "modelLabel" | "upstreamProvider">;
+
+function modelLabelWords(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}.+]+/gu, " ")
+    .trim();
+}
+
+/** 只简化显示，原始模型名和供应商仍用于搜索、筛选与选择。 */
+export function getModelDisplayParts({ modelLabel, upstreamProvider }: ModelLabel) {
+  const routeStart = modelLabel.search(/[›>](?=\s*\S)/u);
+  const prefix = routeStart < 0 ? modelLabel : modelLabel.slice(0, routeStart).trimEnd();
+  const supplier = upstreamProvider && modelLabelWords(upstreamProvider);
+  // 按完整词组匹配 Remote magpie 与 remote-magpie，避免把 ai 误认为 OpenAI。
+  const includesSupplier = (text: string) =>
+    supplier && ` ${modelLabelWords(text)} `.includes(` ${supplier} `);
+  // 有些目录只返回“模型 · 供应商 › 下游渠道”，不提供单独的供应商元数据。
+  const embeddedSupplier =
+    routeStart > 0 && (/\S\s*·\s*\S/u.test(prefix) || includesSupplier(prefix));
+  const label = embeddedSupplier ? prefix : modelLabel;
+  const supplierLabel = includesSupplier(modelLabel) ? undefined : upstreamProvider;
+  return {
+    label,
+    supplierLabel,
+    displayTitle: supplierLabel ? `${label} · ${supplierLabel}` : label,
+  };
+}
+
+export function formatModelDisplayWithSupplier(row: ModelLabel): string {
+  return getModelDisplayParts(row).displayTitle;
+}
+
+export function formatModelChoiceLabel(row: ModelLabel, multiSupplier: boolean): string {
+  const { label, supplierLabel } = getModelDisplayParts(row);
+  return multiSupplier && supplierLabel ? `${label} (${supplierLabel})` : label;
+}
+
 function buildModelRows(
   provider: string,
   providerLabel: string,
   models: AgentModelDefinition[],
 ): ProviderSelectionModelRow[] {
-  return models.map((model) => ({
-    favoriteKey: buildModelRowKey(provider, model.id),
-    provider,
-    providerLabel,
-    modelId: model.id,
-    modelLabel: model.label,
-    description: model.description ?? model.id,
-    isDefault: model.isDefault,
-  }));
+  const idPrefixes = new Set<string>();
+  for (const model of models) {
+    const prefix = extractModelIdPrefix(model.id);
+    if (prefix) idPrefixes.add(prefix);
+  }
+  const allowIdPrefixFallback = idPrefixes.size >= 2;
+
+  return models.map((model) => {
+    const upstreamProvider = resolveModelUpstreamProvider(model, allowIdPrefixFallback);
+    return {
+      favoriteKey: buildModelRowKey(provider, model.id),
+      provider,
+      providerLabel,
+      modelId: model.id,
+      modelLabel: model.label,
+      ...(upstreamProvider ? { upstreamProvider } : {}),
+      description: model.description ?? model.id,
+      isDefault: model.isDefault,
+    };
+  });
 }
 
 function buildSyntheticDefaultRow(
@@ -198,11 +296,14 @@ export function resolveSelectedModelLabel(input: {
     return selectedModel;
   }
   const defaultModel = provider.modelSelection.rows.find((row) => row.isDefault);
-  return (
-    model?.modelLabel ??
-    defaultModel?.modelLabel ??
-    provider.modelSelection.rows[0]?.modelLabel ??
-    i18n.t("providerSelection.selectModel")
+  const resolvedRow = model ?? defaultModel ?? provider.modelSelection.rows[0];
+  if (!resolvedRow) {
+    return i18n.t("providerSelection.selectModel");
+  }
+  return formatModelChoiceLabel(
+    resolvedRow,
+    Boolean(resolvedRow.upstreamProvider) &&
+      collectUpstreamProviders(provider.modelSelection.rows).length >= 2,
   );
 }
 
@@ -226,7 +327,13 @@ export function matchesModelSearch(
 }
 
 function getModelRowSearchFields(row: ProviderSelectionModelRow): string[] {
-  return [row.modelLabel, row.modelId, row.providerLabel, row.description ?? ""];
+  return [
+    row.modelLabel,
+    row.upstreamProvider ?? "",
+    row.modelId,
+    row.providerLabel,
+    row.description ?? "",
+  ];
 }
 
 export function scoreModelRow(row: ProviderSelectionModelRow, normalizedQuery: string) {

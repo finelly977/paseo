@@ -7,7 +7,9 @@ import {
   buildProviderSelectorProviders,
   buildSelectableProviderSelectorProviders,
   buildSelectedTriggerLabel,
+  collectUpstreamProviders,
   filterAndRankModelRows,
+  formatModelDisplayWithSupplier,
   matchesModelSearch,
   resolveSelectedModelLabel,
   resolveSubmissionReadiness,
@@ -389,6 +391,184 @@ describe("combined model selector data", () => {
         hasClient: true,
       }),
     ).toEqual({ ok: true });
+  });
+
+  it("提取 Pi/OMP/OpenCode 多上游供应商并在同名模型、搜索与已选标签中明确区分", () => {
+    const [piProvider, opencodeProvider, fallbackProvider] =
+      buildSelectableProviderSelectorProviders([
+        snapshotEntry({
+          provider: "pi",
+          label: "Pi",
+          models: [
+            {
+              provider: "pi",
+              id: "anthropic/claude-opus-4-6",
+              label: "Claude Opus 4.6",
+              description: "anthropic/claude-opus-4-6",
+              metadata: { provider: "anthropic", modelId: "claude-opus-4-6" },
+            },
+            {
+              provider: "pi",
+              id: "cliproxy/claude-opus-4-6",
+              label: "Claude Opus 4.6",
+              description: "cliproxy/claude-opus-4-6",
+              metadata: { provider: "cliproxy", modelId: "claude-opus-4-6" },
+            },
+            {
+              provider: "pi",
+              id: "openrouter/openai/gpt-5.4",
+              label: "GPT-5.4",
+              description: "openrouter/openai/gpt-5.4",
+              metadata: { provider: "openrouter", modelId: "openai/gpt-5.4" },
+            },
+          ],
+        }),
+        snapshotEntry({
+          provider: "opencode",
+          label: "OpenCode",
+          models: [
+            {
+              provider: "opencode",
+              id: "opencode-zen/kimi-k2.5",
+              label: "Kimi K2.5",
+              metadata: { providerId: "opencode-zen", providerName: "OpenCode Zen" },
+            },
+          ],
+        }),
+        snapshotEntry({
+          provider: "custom-multi",
+          label: "Custom",
+          models: [
+            { provider: "custom-multi", id: "vendor-a/model-1", label: "Model 1" },
+            { provider: "custom-multi", id: "vendor-b/model-1", label: "Model 1" },
+          ],
+        }),
+      ]);
+
+    const piRows =
+      piProvider?.modelSelection.kind === "models" ? piProvider.modelSelection.rows : [];
+    expect(collectUpstreamProviders(piRows)).toEqual(["anthropic", "cliproxy", "openrouter"]);
+    expect(piRows.map((row) => formatModelDisplayWithSupplier(row))).toEqual([
+      "Claude Opus 4.6 · anthropic",
+      "Claude Opus 4.6 · cliproxy",
+      "GPT-5.4 · openrouter",
+    ]);
+    expect(filterAndRankModelRows(piRows, "cliproxy opus").map((row) => row.modelId)).toEqual([
+      "cliproxy/claude-opus-4-6",
+    ]);
+    expect(
+      resolveSelectedModelLabel({
+        providers: [piProvider!],
+        selectedProvider: "pi",
+        selectedModel: "cliproxy/claude-opus-4-6",
+        isLoading: false,
+      }),
+    ).toBe("Claude Opus 4.6 (cliproxy)");
+
+    // 单供应商 OpenCode 保留简洁的已选标签，同时行数据仍携带 providerName 供展示
+    const opencodeRows =
+      opencodeProvider?.modelSelection.kind === "models"
+        ? opencodeProvider.modelSelection.rows
+        : [];
+    expect(opencodeRows[0]?.upstreamProvider).toBe("OpenCode Zen");
+    expect(
+      resolveSelectedModelLabel({
+        providers: [opencodeProvider!],
+        selectedProvider: "opencode",
+        selectedModel: "opencode-zen/kimi-k2.5",
+        isLoading: false,
+      }),
+    ).toBe("Kimi K2.5");
+
+    // 缺少 metadata 时按多前缀回退提取上游供应商
+    const fallbackRows =
+      fallbackProvider?.modelSelection.kind === "models"
+        ? fallbackProvider.modelSelection.rows
+        : [];
+    expect(collectUpstreamProviders(fallbackRows)).toEqual(["vendor-a", "vendor-b"]);
+  });
+
+  it("模型名已包含服务商时不重复追加，仍可按原始服务商筛选和搜索", () => {
+    const label = "GPT-6.3 Astra · Remote magpie › ChatGPT";
+    const modelId = "remote-magpie/codex/gpt-6.3-astra";
+    const providers = buildSelectableProviderSelectorProviders([
+      snapshotEntry({
+        provider: "codex",
+        models: [
+          { provider: "codex", id: modelId, label, isDefault: true },
+          { provider: "codex", id: "other/gpt-6.3-astra", label: "GPT-6.3 Astra" },
+        ],
+      }),
+    ]);
+    const selection = providers[0].modelSelection;
+    if (selection.kind !== "models") throw new Error("缺少模型列表");
+    const { rows } = selection;
+    const selectedLabel = (selectedModel: string) =>
+      resolveSelectedModelLabel({
+        providers,
+        selectedProvider: "codex",
+        selectedModel,
+        isLoading: false,
+      });
+    expect(selectedLabel(modelId)).toBe("GPT-6.3 Astra · Remote magpie");
+    expect(selectedLabel("")).toBe("GPT-6.3 Astra · Remote magpie");
+    expect(selectedLabel("other/gpt-6.3-astra")).toBe("GPT-6.3 Astra (other)");
+    expect(formatModelDisplayWithSupplier(rows[0])).toBe("GPT-6.3 Astra · Remote magpie");
+    expect(rows[0]).toMatchObject({
+      modelLabel: label,
+      modelId,
+      upstreamProvider: "remote-magpie",
+    });
+    expect(collectUpstreamProviders(rows)).toEqual(["remote-magpie", "other"]);
+    expect(filterAndRankModelRows(rows, "remote-magpie")).toEqual([rows[0]]);
+    expect(filterAndRankModelRows(rows, "chatgpt")).toEqual([rows[0]]);
+  });
+
+  it.each(["›", ">"])("单供应商和无元数据的目录也省略 %s 后的渠道名称", (separator) => {
+    const label = `GPT-6.3 Astra · Remote magpie ${separator} ChatGPT`;
+    const providers = buildSelectableProviderSelectorProviders([
+      snapshotEntry({
+        provider: "codex",
+        models: [{ provider: "codex", id: "astra", label }],
+      }),
+    ]);
+    expect(
+      resolveSelectedModelLabel({
+        providers,
+        selectedProvider: "codex",
+        selectedModel: "astra",
+        isLoading: false,
+      }),
+    ).toBe("GPT-6.3 Astra · Remote magpie");
+    expect(
+      formatModelDisplayWithSupplier({ modelLabel: label, upstreamProvider: "remote_magpie" }),
+    ).toBe("GPT-6.3 Astra · Remote magpie");
+    expect(
+      formatModelDisplayWithSupplier({
+        modelLabel: `Remote Magpie/GPT-6.3 Astra ${separator} ChatGPT`,
+        upstreamProvider: "remote-magpie",
+      }),
+    ).toBe("Remote Magpie/GPT-6.3 Astra");
+  });
+
+  it.each([
+    ["anthropic/Claude Opus 4.6", "Anthropic"],
+    ["Kimi K2.5 (OpenCode Zen)", "opencode-zen"],
+    ["GPT-6.3 · REMOTE_MAGPIE", "Remote Magpie"],
+    ["模型（供应商甲）", "供应商甲"],
+  ])("保留原始名称 %s，不追加其中已有的 %s", (modelLabel, upstreamProvider) => {
+    expect(formatModelDisplayWithSupplier({ modelLabel, upstreamProvider })).toBe(modelLabel);
+  });
+
+  it.each([
+    ["OpenAI GPT-5.4", "ai"],
+    ["GPT-6.3 > 128k", "openai"],
+    ["模型（供应商甲）", "供应商乙"],
+    ["GPT-6.3 · Remote magpie", "remote-magpie-pro"],
+  ])("服务商仅部分匹配时仍显示完整标识：%s / %s", (modelLabel, upstreamProvider) => {
+    expect(formatModelDisplayWithSupplier({ modelLabel, upstreamProvider })).toBe(
+      `${modelLabel} · ${upstreamProvider}`,
+    );
   });
 
   it("uses the active app language for utility labels", async () => {

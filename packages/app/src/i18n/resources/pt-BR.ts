@@ -1,10 +1,12 @@
 import { audioInputSettings } from "./audio-input-settings";
 import { pluginSettings } from "./plugin-settings";
 import { orchestrationPresetMessages } from "./orchestration-presets";
+import { tasksBoardMessages } from "./tasks-board";
 import type { TranslationResources } from "./en";
 
 export const ptBR: TranslationResources = {
   audioInput: audioInputSettings["pt-BR"],
+  tasksBoard: tasksBoardMessages["pt-BR"],
   common: {
     relativeTime: {
       justNow: "agora",
@@ -1121,6 +1123,7 @@ export const ptBR: TranslationResources = {
       version: "Paseo {{version}}",
     },
     sections: {
+      tasks: tasksBoardMessages["pt-BR"].sidebarLabel,
       sessions: "Histórico",
       schedules: "Agendamentos",
       plugins: "Plugins",
@@ -2226,6 +2229,7 @@ export const ptBR: TranslationResources = {
         toggleRightSidebar: "Alternar barra lateral direita",
         toggleBothSidebars: "Alternar ambas as barras laterais",
         toggleSettings: "Alternar Configurações",
+        openTasks: tasksBoardMessages["pt-BR"].shortcutLabel,
         toggleFocusMode: "Alternar modo de foco",
         cycleTheme: "Alternar tema",
         focusMessageInput: "Focar entrada de mensagem",

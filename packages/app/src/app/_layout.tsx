@@ -901,6 +901,7 @@ function AppWithSidebar({ children }: { children: ReactNode }) {
       pathname === "/new" ||
       pathname === "/sessions" ||
       pathname === "/schedules" ||
+      pathname === "/tasks" ||
       pathname === "/codex-plugins" ||
       (!isCompact && pathname.startsWith("/settings")) ||
       routeHasKnownHost);
@@ -947,6 +948,7 @@ function RootStack() {
         <Stack.Screen name="open-project" />
         <Stack.Screen name="sessions" />
         <Stack.Screen name="schedules" />
+        <Stack.Screen name="tasks" />
         <Stack.Screen name="codex-plugins" options={settingsScreenOptions} />
         <Stack.Screen name="pair-scan" />
       </Stack.Protected>

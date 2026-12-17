@@ -146,6 +146,7 @@ export const SHORTCUT_HELP_ROW_ORDER: Record<ShortcutSectionId, readonly string[
     "toggle-command-center",
     "search-files",
     "show-shortcuts",
+    "open-tasks",
     "toggle-settings",
     "cycle-theme",
   ],
@@ -219,6 +220,7 @@ const SHORTCUT_HELP_LABEL_KEYS: Record<string, string> = {
   "toggle-left-sidebar": "settings.shortcuts.help.toggleLeftSidebar",
   "toggle-right-sidebar": "settings.shortcuts.help.toggleRightSidebar",
   "toggle-both-sidebars": "settings.shortcuts.help.toggleBothSidebars",
+  "open-tasks": "settings.shortcuts.help.openTasks",
   "toggle-settings": "settings.shortcuts.help.toggleSettings",
   "toggle-focus": "settings.shortcuts.help.toggleFocusMode",
   "cycle-theme": "settings.shortcuts.help.cycleTheme",
@@ -908,6 +910,32 @@ const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
       section: "layout",
       label: "Toggle both sidebars",
       keys: ["mod", "."],
+    },
+  },
+
+  // --- Tasks board ---
+  {
+    id: "tasks-open-cmd-shift-y-mac",
+    action: "tasks.open",
+    combo: "Cmd+Shift+Y",
+    when: { mac: true, commandCenter: false },
+    help: {
+      id: "open-tasks",
+      section: "general",
+      label: "Open tasks board",
+      keys: ["mod", "shift", "Y"],
+    },
+  },
+  {
+    id: "tasks-open-ctrl-shift-y-non-mac",
+    action: "tasks.open",
+    combo: "Ctrl+Shift+Y",
+    when: { mac: false, commandCenter: false, terminal: false },
+    help: {
+      id: "open-tasks",
+      section: "general",
+      label: "Open tasks board",
+      keys: ["mod", "shift", "Y"],
     },
   },
 

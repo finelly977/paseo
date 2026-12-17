@@ -1,10 +1,18 @@
+/** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React, { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DraftAgentControls, type DraftAgentControlsProps } from "./index";
 import type { Theme } from "@/styles/theme";
+
+vi.hoisted(() => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+});
 
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -33,6 +41,7 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
     </button>
   ),
   DropdownMenuContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  DropdownMenuSeparator: () => null,
   DropdownMenuItem: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   DropdownMenuSub: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   DropdownMenuSubTrigger: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -61,33 +70,33 @@ vi.mock("@/command-center/provider", () => ({ useCommandCenterActions: vi.fn() }
 vi.mock("@/command-center/model-contributions", () => ({ buildModelChoiceContributions: vi.fn() }));
 vi.mock("@/command-center/provider-icon", () => ({ getCommandCenterProviderIcon: vi.fn() }));
 vi.mock("@/constants/layout", () => ({ useIsCompactFormFactor: () => false }));
-vi.mock("@/stores/session-store", () => ({ useSessionStore: vi.fn() }));
+vi.mock("@/stores/session-store", () => ({
+  useSessionStore: Object.assign(vi.fn(), { getState: () => ({ sessions: {} }) }),
+}));
 vi.mock("./model-sheet", () => ({ CompactModelSheet: () => null }));
 
 const roots: ReturnType<typeof createRoot>[] = [];
 afterEach(() => {
   for (const root of roots) act(() => root.unmount());
   roots.length = 0;
+  document.body.replaceChildren();
   vi.unstubAllGlobals();
 });
 
 function mountDom() {
-  const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>");
-  vi.stubGlobal("window", dom.window);
-  vi.stubGlobal("document", dom.window.document);
-  vi.stubGlobal("navigator", dom.window.navigator);
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const container = dom.window.document.getElementById("root");
-  if (!container) throw new Error("Missing root");
+  const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   roots.push(root);
   return { container, root };
 }
 
 describe("desktop composer controls & model menu", () => {
-  it("displays permission mode directly on the composer toolbar and removes duplicate mode from model menu footer", () => {
+  it("输入栏和菜单只保留一份供应商名称，权限与 Fast 开关仍独立显示", () => {
     const { container, root } = mountDom();
+    const modelId = "remote-magpie/codex/gpt-6.3-astra";
+    const modelLabel = "GPT-6.3 Astra · Remote magpie › ChatGPT";
     const props: DraftAgentControlsProps = {
       providerDefinitions: [],
       selectedProvider: "codex",
@@ -98,8 +107,8 @@ describe("desktop composer controls & model menu", () => {
       ],
       selectedMode: "full-access",
       onSelectMode: vi.fn(),
-      models: [{ provider: "codex", id: "gpt-5.4", label: "GPT-5.4" }],
-      selectedModel: "gpt-5.4",
+      models: [{ provider: "codex", id: modelId, label: modelLabel }],
+      selectedModel: modelId,
       onSelectModel: vi.fn(),
       isModelLoading: false,
       modelSelectorProviders: [
@@ -110,11 +119,20 @@ describe("desktop composer controls & model menu", () => {
             kind: "models",
             rows: [
               {
-                favoriteKey: "codex:gpt-5.4",
+                favoriteKey: "codex:" + modelId,
                 provider: "codex",
                 providerLabel: "Codex",
-                modelId: "gpt-5.4",
+                modelId,
+                modelLabel,
+                upstreamProvider: "remote-magpie",
+              },
+              {
+                favoriteKey: "codex:other/gpt-5.4",
+                provider: "codex",
+                providerLabel: "Codex",
+                modelId: "other/gpt-5.4",
                 modelLabel: "GPT-5.4",
+                upstreamProvider: "other",
               },
             ],
           },
@@ -137,12 +155,22 @@ describe("desktop composer controls & model menu", () => {
       ),
     );
 
-    expect(container.querySelector('[data-testid="agent-role-selector"]')).not.toBeNull();
+    const trigger = container.querySelector('[data-testid="agent-role-selector"]');
+    expect(trigger?.textContent).toMatch(/^GPT-6\.3 Astra · Remote magpie\s*· High$/);
+    const model = container.querySelector(`[data-testid="model-row-codex-${modelId}"]`);
+    expect(model?.textContent).toBe("GPT-6.3 Astra · Remote magpie");
+    expect(model?.getAttribute("aria-label")).toBe("GPT-6.3 Astra · Remote magpie");
+    expect(
+      container.querySelector('[data-testid="model-supplier-label-codex:other/gpt-5.4"]')
+        ?.textContent,
+    ).toBe("other");
     const modeButtons = container.querySelectorAll('[data-testid="mode-control"]');
     // One on toolbar only, none duplicated inside the model menu footer.
     expect(modeButtons.length).toBe(1);
     expect(modeButtons[0]?.textContent).toContain("Full access");
-    expect(container.textContent).toContain("标准");
-    expect(container.textContent).toContain("快速");
+    const fastToggle = container.querySelector<HTMLElement>('[data-testid="thinking-fast-toggle"]');
+    expect(fastToggle?.getAttribute("aria-checked")).toBe("false");
+    act(() => fastToggle?.click());
+    expect(props.onSetFeature).toHaveBeenCalledWith("fast_mode", true);
   });
 });

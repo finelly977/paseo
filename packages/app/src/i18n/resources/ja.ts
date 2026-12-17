@@ -1,10 +1,12 @@
 import { audioInputSettings } from "./audio-input-settings";
 import { pluginSettings } from "./plugin-settings";
 import { orchestrationPresetMessages } from "./orchestration-presets";
+import { tasksBoardMessages } from "./tasks-board";
 import type { TranslationResources } from "./en";
 
 export const ja: TranslationResources = {
   audioInput: audioInputSettings["ja"],
+  tasksBoard: tasksBoardMessages["ja"],
   common: {
     relativeTime: {
       justNow: "たった今",
@@ -1107,6 +1109,7 @@ export const ja: TranslationResources = {
       version: "Paseo {{version}}",
     },
     sections: {
+      tasks: tasksBoardMessages["ja"].sidebarLabel,
       sessions: "履歴",
       schedules: "スケジュール",
       plugins: "Plugins",
@@ -2206,6 +2209,7 @@ export const ja: TranslationResources = {
         toggleRightSidebar: "右サイドバーを切り替え",
         toggleBothSidebars: "両方のサイドバーを切り替え",
         toggleSettings: "設定を切り替え",
+        openTasks: tasksBoardMessages["ja"].shortcutLabel,
         toggleFocusMode: "フォーカスモードを切り替え",
         cycleTheme: "テーマを順に切り替え",
         focusMessageInput: "メッセージ入力にフォーカス",

@@ -352,6 +352,35 @@ describe("routeKeyboardShortcut — settings.toggle", () => {
   });
 });
 
+describe("routeKeyboardShortcut — tasks.open", () => {
+  it("pushes to /tasks when not currently on the tasks board", () => {
+    expect(
+      routeKeyboardShortcut(
+        { action: "tasks.open", payload: null },
+        makeCtx({ pathname: "/h/srv/workspace/ws-2" }),
+      ),
+    ).toEqual<ShortcutAction>({ kind: "router-push", route: "/tasks" });
+  });
+
+  it("returns to last workspace when pressing shortcut again on desktop", () => {
+    expect(
+      routeKeyboardShortcut(
+        { action: "tasks.open", payload: null },
+        makeCtx({ pathname: "/tasks", isMobile: false }),
+      ),
+    ).toEqual<ShortcutAction>({ kind: "navigate-last-workspace" });
+  });
+
+  it("falls back to router.back() on mobile when already on /tasks", () => {
+    expect(
+      routeKeyboardShortcut(
+        { action: "tasks.open", payload: null },
+        makeCtx({ pathname: "/tasks", isMobile: true }),
+      ),
+    ).toEqual<ShortcutAction>({ kind: "router-back" });
+  });
+});
+
 describe("routeKeyboardShortcut — callbacks and pickers", () => {
   it.each([
     ["sidebar.toggle.left", "toggle-agent-list"],

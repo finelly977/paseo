@@ -1,10 +1,12 @@
 import { audioInputSettings } from "./audio-input-settings";
 import { pluginSettings } from "./plugin-settings";
 import { orchestrationPresetMessages } from "./orchestration-presets";
+import { tasksBoardMessages } from "./tasks-board";
 import type { TranslationResources } from "./en";
 
 export const zhCN: TranslationResources = {
   audioInput: audioInputSettings["zh-CN"],
+  tasksBoard: tasksBoardMessages["zh-CN"],
   common: {
     relativeTime: {
       justNow: "刚刚",
@@ -1087,6 +1089,7 @@ export const zhCN: TranslationResources = {
       version: "Paseo {{version}}",
     },
     sections: {
+      tasks: tasksBoardMessages["zh-CN"].sidebarLabel,
       sessions: "历史",
       schedules: "计划",
       plugins: "插件",
@@ -2165,6 +2168,7 @@ export const zhCN: TranslationResources = {
         toggleRightSidebar: "切换右侧边栏",
         toggleBothSidebars: "切换两侧边栏",
         toggleSettings: "切换设置",
+        openTasks: tasksBoardMessages["zh-CN"].shortcutLabel,
         toggleFocusMode: "切换专注模式",
         cycleTheme: "循环切换主题",
         focusMessageInput: "聚焦消息输入框",

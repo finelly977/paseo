@@ -1,4 +1,5 @@
 import { ModelLibraryList } from "@/model-library/model-list";
+import { ModelSupplierFilter } from "@/model-library/supplier-filter";
 import { useModelLibrary, type ModelLibrary } from "@/model-library/use-model-library";
 import { ModelProviderGlyph } from "./model-provider-glyph";
 import { createContext, useCallback, useContext, useMemo, useReducer, useState } from "react";
@@ -26,6 +27,7 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { isWeb } from "@/constants/platform";
 import {
   buildSelectedTriggerLabel,
+  collectUpstreamProviders,
   filterAndRankModelRows,
   getAllProviderModelRows,
   getProviderModelRows,
@@ -694,10 +696,17 @@ function ProviderModelBrowserContent({
   isRetryingProvider: boolean;
 }) {
   const { t } = useTranslation();
-  const visibleRows = useMemo(
-    () => (provider ? filterAndRankModelRows(getProviderModelRows(provider), normalizedQuery) : []),
-    [normalizedQuery, provider],
-  );
+  const [selectedSupplier, setSelectedSupplier] = useState<string | null>(null);
+  const providerRows = useMemo(() => (provider ? getProviderModelRows(provider) : []), [provider]);
+  const suppliers = useMemo(() => collectUpstreamProviders(providerRows), [providerRows]);
+  const effectiveSupplier =
+    selectedSupplier && suppliers.includes(selectedSupplier) ? selectedSupplier : null;
+  const visibleRows = useMemo(() => {
+    const scoped = effectiveSupplier
+      ? providerRows.filter((row) => row.upstreamProvider === effectiveSupplier)
+      : providerRows;
+    return filterAndRankModelRows(scoped, normalizedQuery);
+  }, [effectiveSupplier, normalizedQuery, providerRows]);
   if (!provider) return <ModelSearchEmptyState />;
   const selection = provider.modelSelection;
   if (selection.kind === "loading") {
@@ -720,18 +729,32 @@ function ProviderModelBrowserContent({
       />
     );
   }
-  if (visibleRows.length === 0) {
-    return <ModelSearchEmptyState />;
-  }
   return (
-    <ModelLibraryList
-      rows={visibleRows}
-      catalogRows={catalogRows}
-      library={library}
-      selectedProvider={selectedProvider}
-      selectedModel={selectedModel}
-      onSelect={onSelect}
-    />
+    <View style={styles.providerModelColumn}>
+      {suppliers.length >= 2 ? (
+        <View style={styles.supplierFilterRow}>
+          <Text style={styles.supplierFilterLabel}>供应商</Text>
+          <ModelSupplierFilter
+            suppliers={suppliers}
+            selectedSupplier={effectiveSupplier}
+            onSelectSupplier={setSelectedSupplier}
+          />
+        </View>
+      ) : null}
+      {visibleRows.length === 0 ? (
+        <ModelSearchEmptyState />
+      ) : (
+        <ModelLibraryList
+          rows={visibleRows}
+          catalogRows={catalogRows}
+          library={library}
+          selectedProvider={selectedProvider}
+          selectedModel={selectedModel}
+          hideUpstreamSupplier={Boolean(effectiveSupplier)}
+          onSelect={onSelect}
+        />
+      )}
+    </View>
   );
 }
 
@@ -1015,6 +1038,23 @@ const styles = StyleSheet.create((theme) => ({
   },
   virtualizedModelList: {
     flex: 1,
+  },
+  providerModelColumn: {
+    flex: 1,
+    minHeight: 0,
+  },
+  supplierFilterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[1],
+    borderBottomWidth: theme.borderWidth[1],
+    borderBottomColor: theme.colors.border,
+  },
+  supplierFilterLabel: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.xs,
   },
   virtualizedModelListContent: {
     paddingTop: theme.spacing[1],

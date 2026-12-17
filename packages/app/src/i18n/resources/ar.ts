@@ -1,10 +1,12 @@
 import { audioInputSettings } from "./audio-input-settings";
 import { pluginSettings } from "./plugin-settings";
 import { orchestrationPresetMessages } from "./orchestration-presets";
+import { tasksBoardMessages } from "./tasks-board";
 import type { TranslationResources } from "./en";
 
 export const ar: TranslationResources = {
   audioInput: audioInputSettings["ar"],
+  tasksBoard: tasksBoardMessages["ar"],
   common: {
     relativeTime: {
       justNow: "الآن",
@@ -1097,6 +1099,7 @@ export const ar: TranslationResources = {
       version: "Paseo {{version}}",
     },
     sections: {
+      tasks: tasksBoardMessages["ar"].sidebarLabel,
       sessions: "السجل",
       schedules: "الجداول",
       plugins: "Plugins",
@@ -2190,6 +2193,7 @@ export const ar: TranslationResources = {
         toggleRightSidebar: "تبديل الشريط الجانبي الأيمن",
         toggleBothSidebars: "تبديل كلا الشريطين الجانبيين",
         toggleSettings: "تبديل الإعدادات",
+        openTasks: tasksBoardMessages["ar"].shortcutLabel,
         toggleFocusMode: "تبديل وضع التركيز",
         cycleTheme: "موضوع الدورة",
         focusMessageInput: "التركيز على إدخال الرسالة",

@@ -12,7 +12,10 @@ import { DraggableList, type DraggableRenderItemInfo } from "@/components/dragga
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { ModelProviderGlyph } from "@/components/model-provider-glyph";
 import { AgentControlIconGlyph } from "@/composer/agent-controls/control";
-import type { ProviderSelectionModelRow } from "@/provider-selection/provider-selection";
+import {
+  getModelDisplayParts,
+  type ProviderSelectionModelRow,
+} from "@/provider-selection/provider-selection";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import { COMPACT_LABEL_DATASET } from "@/styles/compact-label";
@@ -36,6 +39,7 @@ function FavoriteModelRow({
   library,
   selected,
   disabled,
+  hideUpstreamSupplier,
   onSelect,
   onMove,
 }: {
@@ -43,6 +47,7 @@ function FavoriteModelRow({
   library: ModelLibrary;
   selected: boolean;
   disabled: boolean;
+  hideUpstreamSupplier: boolean;
   onSelect: (provider: string, model: string) => void;
   onMove: (key: string, offset: number) => void;
 }) {
@@ -81,6 +86,7 @@ function FavoriteModelRow({
     [touch],
   );
   const editable = library.ready && !library.busy;
+  const { label, supplierLabel, displayTitle } = getModelDisplayParts(row);
   return (
     <View style={rowStyle} testID={`model-library-row-${row.favoriteKey}`}>
       <Tooltip delayDuration={350} enabledOnMobile={false}>
@@ -90,14 +96,24 @@ function FavoriteModelRow({
             onPress={select}
             disabled={disabled}
             accessibilityRole="button"
-            accessibilityLabel={row.modelLabel}
+            accessibilityLabel={displayTitle}
             accessibilityState={state}
             testID={`model-row-${row.provider}-${row.modelId}`}
           >
             <ModelProviderGlyph provider={row.provider} size={15} />
             <Text numberOfLines={1} style={styles.label}>
-              {row.modelLabel}
+              {label}
             </Text>
+            {supplierLabel && !hideUpstreamSupplier ? (
+              <Text
+                dataSet={COMPACT_LABEL_DATASET}
+                numberOfLines={1}
+                style={styles.supplierText(touch)}
+                testID={`model-supplier-label-${row.favoriteKey}`}
+              >
+                {supplierLabel}
+              </Text>
+            ) : null}
             {selected ? <AgentControlIconGlyph icon={Check} size={12} /> : null}
           </Pressable>
         </TooltipTrigger>
@@ -109,7 +125,7 @@ function FavoriteModelRow({
           testID={`model-tooltip-${row.favoriteKey}`}
         >
           <Text style={styles.tooltip} dataSet={COMPACT_LABEL_DATASET}>
-            {row.modelLabel}
+            {displayTitle}
           </Text>
         </TooltipContent>
       </Tooltip>
@@ -118,7 +134,7 @@ function FavoriteModelRow({
         onPress={toggle}
         disabled={!editable}
         accessibilityRole="button"
-        accessibilityLabel={`${favorite ? "取消收藏" : "收藏"} ${row.modelLabel}`}
+        accessibilityLabel={`${favorite ? "取消收藏" : "收藏"} ${displayTitle}`}
         accessibilityState={favoriteState}
         testID={`model-favorite-${row.favoriteKey}`}
       >
@@ -132,7 +148,7 @@ function FavoriteModelRow({
           ref={dragHandleProps?.setActivatorNodeRef}
           style={styles.action(touch)}
           accessibilityRole="button"
-          accessibilityLabel={`拖动排序 ${row.modelLabel}`}
+          accessibilityLabel={`拖动排序 ${displayTitle}`}
           aria-disabled={!editable}
           tabIndex={editable ? 0 : -1}
           testID={`model-reorder-${row.favoriteKey}`}
@@ -146,7 +162,7 @@ function FavoriteModelRow({
           onLongPress={startDrag}
           delayLongPress={180}
           accessibilityRole="button"
-          accessibilityLabel={`拖动排序 ${row.modelLabel}`}
+          accessibilityLabel={`拖动排序 ${displayTitle}`}
           accessibilityActions={REORDER_ACTIONS}
           onAccessibilityAction={move}
           testID={`model-reorder-${row.favoriteKey}`}
@@ -172,6 +188,7 @@ export function ModelLibraryList({
   onSelect,
   disabled = false,
   favoritesOnly = false,
+  hideUpstreamSupplier = false,
 }: {
   rows: ProviderSelectionModelRow[];
   catalogRows: ProviderSelectionModelRow[];
@@ -181,6 +198,7 @@ export function ModelLibraryList({
   onSelect: (provider: string, model: string) => void;
   disabled?: boolean;
   favoritesOnly?: boolean;
+  hideUpstreamSupplier?: boolean;
 }) {
   const ordered = useMemo(
     () =>
@@ -213,11 +231,12 @@ export function ModelLibraryList({
         library={library}
         selected={info.item.provider === selectedProvider && info.item.modelId === selectedModel}
         disabled={disabled}
+        hideUpstreamSupplier={hideUpstreamSupplier}
         onSelect={onSelect}
         onMove={move}
       />
     ),
-    [disabled, library, move, onSelect, selectedModel, selectedProvider],
+    [disabled, hideUpstreamSupplier, library, move, onSelect, selectedModel, selectedProvider],
   );
   const empty = useMemo(() => {
     let message = "没有匹配的模型";
@@ -282,6 +301,15 @@ const styles = StyleSheet.create((theme) => ({
     // 单行省略触发 overflow:hidden；中文与拉丁下伸笔画（g/p/q/y）需要充足行高避免被裁切。
     lineHeight: Math.ceil(theme.fontSize.base * 1.45),
   },
+  supplierText: (touch: boolean) => ({
+    maxWidth: touch ? 108 : 82,
+    marginLeft: 4,
+    color: theme.colors.foregroundMuted,
+    fontSize: Math.max(11, Math.round(theme.fontSize.base * 0.75)),
+    lineHeight: Math.ceil(Math.max(11, Math.round(theme.fontSize.base * 0.75)) * 1.35),
+    textAlign: "right" as const,
+    flexShrink: 1,
+  }),
   tooltipSurface: {
     paddingVertical: 2,
     paddingHorizontal: 6,

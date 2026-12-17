@@ -1,5 +1,8 @@
 import type { AgentProvider } from "@getpaseo/protocol/agent-types";
-import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
+import {
+  getModelDisplayParts,
+  type ProviderSelectorProvider,
+} from "@/provider-selection/provider-selection";
 import type { CommandCenterContribution, CommandCenterIcon } from "./contributions";
 
 interface ModelChoiceInput {
@@ -25,20 +28,28 @@ export function buildModelChoiceContributions(
     for (const model of provider.modelSelection.rows) {
       if (!model.modelId) continue;
       const modelId = model.modelId;
+      const { label, supplierLabel } = getModelDisplayParts(model);
       const selected = input.selectedProvider === provider.id && input.selectedModelId === modelId;
       contributions.push({
         id: `${input.serverId}:${provider.id}:${modelId}`,
         group: "models",
         groupRank: 1,
         rank,
-        keywords: [modelId, input.searchKeywords],
+        keywords: [
+          modelId,
+          ...(label !== model.modelLabel ? [model.modelLabel] : []),
+          ...(model.upstreamProvider ? [model.upstreamProvider] : []),
+          input.searchKeywords,
+        ],
         visibility: "query",
         run: () => {
           if (!selected) input.select(agentProvider, modelId);
         },
         presentation: {
           kind: "choice",
-          path: [input.groupLabel, provider.label, model.modelLabel],
+          path: supplierLabel
+            ? [input.groupLabel, provider.label, supplierLabel, label]
+            : [input.groupLabel, provider.label, label],
           icon,
           selected,
           testId: `command-center-model-${input.serverId}:${provider.id}:${modelId}`,

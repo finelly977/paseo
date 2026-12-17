@@ -38,6 +38,36 @@ function provider(input: {
 }
 
 describe("Command Center model choices", () => {
+  it("模型名已标明供应商时省略重复路径，仍可按供应商标识搜索", () => {
+    const label = "GPT-6.3 Astra · Remote magpie › ChatGPT";
+    const rows = [label, "GPT-6.3 Astra"].map((modelLabel, index) => ({
+      favoriteKey: `codex:model-${index}`,
+      provider: "codex",
+      providerLabel: "Codex",
+      modelId: `model-${index}`,
+      modelLabel,
+      upstreamProvider: "remote-magpie",
+    }));
+    const choices = buildModelChoiceContributions({
+      serverId: "host",
+      providers: [{ id: "codex", label: "Codex", modelSelection: { kind: "models", rows } }],
+      selectedProvider: "codex",
+      selectedModelId: "model-0",
+      groupLabel: "模型",
+      searchKeywords: "切换模型",
+      getIcon: () => TestIcon,
+      select: () => undefined,
+    });
+    expect(choices[0].presentation).toMatchObject({
+      path: ["模型", "Codex", "GPT-6.3 Astra · Remote magpie"],
+    });
+    expect(choices[0].keywords).toContain("remote-magpie");
+    expect(choices[0].keywords).toContain(label);
+    expect(choices[1].presentation).toMatchObject({
+      path: ["模型", "Codex", "remote-magpie", "GPT-6.3 Astra"],
+    });
+  });
+
   it("publishes selectable providers and executes the draft owner's command", () => {
     const selections: string[] = [];
     const choices = buildModelChoiceContributions({

@@ -40,6 +40,7 @@ export type KeyboardActionId =
   | "sidebar.toggle.right"
   | "sidebar.toggle.both"
   | "settings.toggle"
+  | "tasks.open"
   | "command-center.toggle"
   | "command-center.files"
   | "shortcuts.dialog.toggle"

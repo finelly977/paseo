@@ -1,10 +1,12 @@
 import { audioInputSettings } from "./audio-input-settings";
 import { pluginSettings } from "./plugin-settings";
 import { orchestrationPresetMessages } from "./orchestration-presets";
+import { tasksBoardMessages } from "./tasks-board";
 import type { TranslationResources } from "./en";
 
 export const ru: TranslationResources = {
   audioInput: audioInputSettings["ru"],
+  tasksBoard: tasksBoardMessages["ru"],
   common: {
     relativeTime: {
       justNow: "только что",
@@ -1119,6 +1121,7 @@ export const ru: TranslationResources = {
       version: "Paseo {{version}}",
     },
     sections: {
+      tasks: tasksBoardMessages["ru"].sidebarLabel,
       sessions: "История",
       schedules: "Расписания",
       plugins: "Plugins",
@@ -2232,6 +2235,7 @@ export const ru: TranslationResources = {
         toggleRightSidebar: "Переключить правую боковую панель",
         toggleBothSidebars: "Переключить обе боковые панели",
         toggleSettings: "Переключить настройки",
+        openTasks: tasksBoardMessages["ru"].shortcutLabel,
         toggleFocusMode: "Переключить режим фокусировки",
         cycleTheme: "Циклическая тема",
         focusMessageInput: "Фокус ввода сообщения",

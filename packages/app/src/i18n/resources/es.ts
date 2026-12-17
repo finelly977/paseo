@@ -1,10 +1,12 @@
 import { audioInputSettings } from "./audio-input-settings";
 import { pluginSettings } from "./plugin-settings";
 import { orchestrationPresetMessages } from "./orchestration-presets";
+import { tasksBoardMessages } from "./tasks-board";
 import type { TranslationResources } from "./en";
 
 export const es: TranslationResources = {
   audioInput: audioInputSettings["es"],
+  tasksBoard: tasksBoardMessages["es"],
   common: {
     relativeTime: {
       justNow: "ahora mismo",
@@ -1131,6 +1133,7 @@ export const es: TranslationResources = {
       version: "Paseo {{version}}",
     },
     sections: {
+      tasks: tasksBoardMessages["es"].sidebarLabel,
       sessions: "Historial",
       schedules: "Horarios",
       plugins: "Plugins",
@@ -2246,6 +2249,7 @@ export const es: TranslationResources = {
         toggleRightSidebar: "Alternar barra lateral derecha",
         toggleBothSidebars: "Alternar ambas barras laterales",
         toggleSettings: "Alternar configuración",
+        openTasks: tasksBoardMessages["es"].shortcutLabel,
         toggleFocusMode: "Alternar modo de enfoque",
         cycleTheme: "Tema del ciclo",
         focusMessageInput: "Entrada de mensaje de enfoque",

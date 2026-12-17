@@ -11,7 +11,16 @@ import {
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronRight, Folder, Home, Plus, Settings, X } from "lucide-react-native";
+import {
+  Check,
+  ChevronRight,
+  Columns3,
+  Folder,
+  Home,
+  Plus,
+  Settings,
+  X,
+} from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
   BottomSheetBackdrop,
@@ -48,7 +57,7 @@ import {
   takeCommandCenterFocusRestoreElement,
 } from "@/utils/command-center-focus-restore";
 import { focusWithRetries } from "@/utils/web-focus";
-import { buildOpenProjectRoute, buildSettingsRoute } from "@/utils/host-routes";
+import { buildOpenProjectRoute, buildSettingsRoute, buildTasksRoute } from "@/utils/host-routes";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { formatTimeAgo } from "@/utils/time";
 import { shortenPath } from "@/utils/shorten-path";
@@ -93,6 +102,9 @@ const ThemedSettings = withUnistyles(Settings, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
 const ThemedHome = withUnistyles(Home, (theme) => ({ color: theme.colors.foregroundMuted }));
+const ThemedColumns3 = withUnistyles(Columns3, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
 const ThemedX = withUnistyles(X, (theme) => ({ color: theme.colors.foregroundMuted }));
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner, (theme) => ({
   color: theme.colors.foregroundMuted,
@@ -110,6 +122,10 @@ function SettingsIcon({ size }: CommandCenterIconProps) {
 
 function HomeIcon({ size }: CommandCenterIconProps) {
   return <ThemedHome size={size} strokeWidth={2.2} />;
+}
+
+function TasksIcon({ size }: CommandCenterIconProps) {
+  return <ThemedColumns3 size={size} strokeWidth={2.2} />;
 }
 
 function ConversationSearchStatus({
@@ -165,6 +181,7 @@ export function CommandCenterRootActions() {
   const openAddProject = useOpenAddProject();
   const settingsRoute = useMemo<Href>(() => buildSettingsRoute(), []);
   const homeRoute = useMemo<Href>(() => buildOpenProjectRoute(), []);
+  const tasksRoute = useMemo<Href>(() => buildTasksRoute() as Href, []);
   const actions = useMemo<CommandCenterContribution[]>(
     () => [
       {
@@ -187,10 +204,29 @@ export function CommandCenterRootActions() {
         },
       },
       {
-        id: "home",
+        id: "tasks",
         group: "actions",
         groupRank: 0,
         rank: 1,
+        keywords: ["tasks", "board", "kanban", "agents", "任务", "看板"],
+        visibility: "always",
+        run: () => {
+          clearCommandCenterFocusRestoreElement();
+          router.push(tasksRoute);
+        },
+        presentation: {
+          kind: "action",
+          title: t("tasksBoard.title"),
+          sectionTitle: t("shell.commandCenter.actions"),
+          icon: TasksIcon,
+          shortcutKeys: resolveActionShortcutKeys("open-tasks", overrides),
+        },
+      },
+      {
+        id: "home",
+        group: "actions",
+        groupRank: 0,
+        rank: 2,
         keywords: ["home", "start", "import", "session", "pair", "device", "providers"],
         visibility: "always",
         run: () => {
@@ -208,7 +244,7 @@ export function CommandCenterRootActions() {
         id: "settings",
         group: "actions",
         groupRank: 0,
-        rank: 2,
+        rank: 3,
         keywords: ["settings", "preferences", "config", "configuration"],
         visibility: "always",
         run: () => {
@@ -223,7 +259,7 @@ export function CommandCenterRootActions() {
         },
       },
     ],
-    [homeRoute, openAddProject, overrides, settingsRoute, t],
+    [homeRoute, openAddProject, overrides, settingsRoute, t, tasksRoute],
   );
 
   useCommandCenterActions({ sourceId: "root", enabled: true, actions });
