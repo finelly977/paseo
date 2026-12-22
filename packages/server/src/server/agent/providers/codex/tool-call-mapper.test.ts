@@ -225,10 +225,12 @@ describe("codex tool-call mapper", () => {
   });
 
   it.each([
-    ["started", "running"],
-    ["interacted", "running"],
-    ["interrupted", "canceled"],
-  ] as const)("maps subAgentActivity %s into canonical sub-agent detail", (kind, status) => {
+    ["started", "running", null],
+    ["interacted", "running", null],
+    ["completed", "completed", null],
+    ["failed", "failed", { message: "Sub-agent failed" }],
+    ["interrupted", "canceled", null],
+  ] as const)("maps subAgentActivity %s into canonical sub-agent detail", (kind, status, error) => {
     const item = mapCodexToolCallFromThreadItem({
       type: "subAgentActivity",
       id: `activity-${kind}`,
@@ -242,7 +244,7 @@ describe("codex tool-call mapper", () => {
       callId: `activity-${kind}`,
       name: "Sub-agent",
       status,
-      error: null,
+      error,
       detail: {
         type: "sub_agent",
         subAgentType: "Research / Investigator",

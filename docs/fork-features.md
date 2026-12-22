@@ -825,13 +825,17 @@
 - 新建会话草稿与新建工作区在模型菜单底栏（移动端在模型面板内）提供低打扰的编排切换入口，不占用对话输入栏水平空间：选择任意编排时自动将主 Agent 的提供方、模型、权限模式、思考强度、Codex 服务商注入与功能项回填到草稿；若用户随后手动切换为与编排主 Agent 不一致的提供方，自动取消该编排选中并提示。会话启动时主 Agent 自动注入全局协作规范、主定位提示词与辅 Agent 阵容清单。
 - 已打开的根智能体会话同样通过模型菜单底栏（移动端在模型面板内）随时热切换编排或退出到“不使用编排”（RPC `agent.orchestration_preset.apply.request` / `.response`）：已有会话严格校验主 Agent 提供方匹配，不匹配的编排在菜单中置灰禁用并提示“需新建 `<Provider>` 会话”，服务端同样拒绝不匹配切换；切换或退出成功后立即向主 Agent 发送一条可见的系统同步消息以确认新角色与新阵容。
 - 辅 Agent 派发、提示词自动注入与按角色复用：Paseo MCP 的只读工具 `get_active_orchestration` 返回 `{ preset, workers }`，除编排配置外一并按 `updatedAt` 降序列出当前主会话名下同编排各角色已有的未归档子智能体（含已冷释放可恢复会话，排除归档与内部任务）；`create_agent` 支持 `orchestrationRole`（按角色 ID、角色名称或主会话未传角色时的唯一提供方自动匹配），自动套用角色配置并注入全局规范与角色定位提示词（支持原生 `systemPrompt` 及无原生系统提示词提供方的 `initialPrompt` 回退），当角色默认策略为 `worktree` 且未显式传入 `workspaceId` 时自动创建受管 Git worktree 工作区（显式 `workspaceId` 优先）；`send_agent_prompt` 支持省略 `agentId` 并传入 `orchestrationRole`（按角色 ID 或名称自动路由到当前主会话下该角色最近一个未归档且空闲/可冷恢复的子智能体，通过 `requireIdle` 保护不抢占运行中任务也不复活已归档会话；若该角色全部忙碌或尚未创建则给出明确引导），主智能体编排提示词与工具说明同步引导“首次 `create_agent` 创建、后续任务优先 `send_agent_prompt(orchestrationRole)` 复用以保留上下文与缓存，仅并行或隔离全新上下文时再新建”。派发出的辅 Agent 自动携带 `paseo.orchestrationPresetId` / `paseo.orchestrationRoleId` / `paseo.orchestrationRoleName` 标签，在父会话子智能体轨道中直接展示角色徽章。
+- 智能体自主创建与管理编排：Paseo MCP 提供 `list_orchestrations`（列出全部已保存编排、当前会话启用编排 ID 与脱敏的 Codex 服务商注入摘要）、`create_orchestration`（支持自动生成唯一编排 ID 与辅角色 slug、智能体会话内默认继承当前会话主提供方、兼容 `<provider>/<model>` 简写与 `features` 别名、校验已知提供方/已就绪模式/Codex 注入并对未就绪或缓存外模型给出非阻断提醒、写入守护进程配置并实时广播同步所有客户端 UI，以及可选 `activate: true` 在提供方匹配时一步激活当前会话）、`update_orchestration`（按 ID 或唯一名称增量更新编排字段、清空可选项、更换主提供方时清理旧提供方覆盖并在当前会话不再匹配时自动解绑）、`apply_orchestration`（仅限非辅角色智能体会话按 ID/名称热切换或传 `null` 退出当前编排，直接返回最新编排指引并实时同步前端状态）与 `delete_orchestration`（按 ID/名称删除预设配置且自动解除当前会话悬空绑定，不删除历史会话）；对话时间线工具详情同步补齐上述编排工具的中文字段渲染。
 
 主要涉及：
 
 - `packages/protocol/src/messages.ts`
 - `packages/protocol/src/agent-types.ts`
+- `packages/protocol/src/paseo-tool-call-detail.ts`
+- `packages/protocol/src/tool-name-normalization.ts`
 - `packages/client/src/daemon-client.ts`
 - `packages/server/src/server/agent/orchestration-presets.ts`
+- `packages/server/src/server/agent/tools/orchestration-preset-tools.ts`
 - `packages/server/src/server/agent/agent-manager.ts`
 - `packages/server/src/server/agent/agent-prompt.ts`
 - `packages/server/src/server/agent/create-agent/create.ts`

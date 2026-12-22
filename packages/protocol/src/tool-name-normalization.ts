@@ -56,6 +56,9 @@ export function isPaseoToolName(name: string): boolean {
     const firstSegment = normalized.split(".")[0];
     return firstSegment === "paseo" || firstSegment.startsWith("paseo_");
   }
+  if (normalized.startsWith("mcp_paseo_") && normalized.length > "mcp_paseo_".length) {
+    return true;
+  }
   return false;
 }
 
@@ -78,6 +81,9 @@ export function getPaseoToolLeafName(name: string): string | null {
       return normalized.split(".").slice(1).join(".");
     }
     return null;
+  }
+  if (normalized.startsWith("mcp_paseo_") && normalized.length > "mcp_paseo_".length) {
+    return normalized.slice("mcp_paseo_".length);
   }
   return null;
 }

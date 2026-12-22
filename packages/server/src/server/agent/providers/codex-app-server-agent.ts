@@ -2166,7 +2166,7 @@ function readCodexTurnHistoryTimestamp(
 interface CodexSubAgentActivity {
   id: string | null;
   agentThreadId: string;
-  kind: "started" | "interacted" | "interrupted";
+  kind: "started" | "interacted" | "completed" | "failed" | "interrupted";
 }
 
 function isTerminalSubAgentStatus(
@@ -2186,7 +2186,11 @@ function readCodexSubAgentActivity(item: unknown): CodexSubAgentActivity | null 
   if (
     normalizedType !== "subAgentActivity" ||
     typeof record.agentThreadId !== "string" ||
-    (record.kind !== "started" && record.kind !== "interacted" && record.kind !== "interrupted")
+    (record.kind !== "started" &&
+      record.kind !== "interacted" &&
+      record.kind !== "completed" &&
+      record.kind !== "failed" &&
+      record.kind !== "interrupted")
   ) {
     return null;
   }
@@ -2206,10 +2210,16 @@ function settleHistoricalSubAgentActivity(
   kind: CodexSubAgentActivity["kind"],
 ): ToolCallTimelineItem {
   // thread/read returns completed parent items, not a live child snapshot.
-  // Only an explicit interruption remains non-completed when replayed.
+  // Preserve explicit interruption/failure; otherwise settle replayed history as completed.
+  if (kind === "interrupted") {
+    return { ...item, status: "canceled", error: null };
+  }
+  if (kind === "failed") {
+    return { ...item, status: "failed", error: item.error ?? { message: "Sub-agent failed" } };
+  }
   return {
     ...item,
-    status: kind === "interrupted" ? "canceled" : "completed",
+    status: "completed",
     error: null,
   };
 }
@@ -3888,15 +3898,55 @@ export class CodexAppServerAgentSession implements AgentSession {
               if (this.client !== client) throw new Error("原生历史连接已释放。");
               return response;
             },
-            mapItem: (raw) => {
-              const item = threadItemToTimeline(raw, { cwd: this.config.cwd });
-              if (item?.type === "tool_call" && item.detail.type === "sub_agent" && isRecord(raw))
+            mapItem: (raw, context) => {
+              const rawItem = isRecord(raw) ? raw : null;
+              const activity = rawItem ? readCodexSubAgentActivity(rawItem) : null;
+              let item = threadItemToTimeline(raw, { cwd: this.config.cwd });
+              if (item?.type === "tool_call" && item.detail.type === "sub_agent" && rawItem) {
+                if (activity && context?.turnStatus !== "inProgress") {
+                  item = settleHistoricalSubAgentActivity(item, activity.kind);
+                }
+                if (activity) {
+                  const existingCallId = this.subAgentCallIdByChildThreadId.get(
+                    activity.agentThreadId,
+                  );
+                  const existingState = existingCallId
+                    ? this.subAgentCallsByCallId.get(existingCallId)
+                    : undefined;
+                  if (existingState) {
+                    if (activity.id) existingState.activityItemIds.add(activity.id);
+                    // 同一个子线程跨多条活动或跨回合倒序预取时，不能把已定态的子智能体改回运行中。
+                    if (
+                      isTerminalSubAgentStatus(item.status) &&
+                      existingState.toolCall.status === "running"
+                    ) {
+                      existingState.toolCall = this.withSubagentStatus(
+                        existingState.toolCall,
+                        item.status,
+                      );
+                      this.emitProviderSubagentUpsert(
+                        activity.agentThreadId,
+                        existingState,
+                        item.status,
+                      );
+                    }
+                    if (
+                      activity.kind === "completed" ||
+                      activity.kind === "failed" ||
+                      activity.kind === "interrupted"
+                    ) {
+                      return null;
+                    }
+                    return item;
+                  }
+                }
                 this.registerSubAgentToolCall({
                   timelineItem: item,
-                  rawItem: raw,
+                  rawItem,
                   parentCallId: null,
                   parentTurn: { kind: "history" },
                 });
+              }
               return item;
             },
             complete: async () => {
@@ -6243,7 +6293,11 @@ export class CodexAppServerAgentSession implements AgentSession {
       };
     }
     let nextStatus: ToolCallTimelineItem["status"] | undefined = "running";
-    if (activity.kind === "interrupted") {
+    if (activity.kind === "completed") {
+      nextStatus = "completed";
+    } else if (activity.kind === "failed") {
+      nextStatus = "failed";
+    } else if (activity.kind === "interrupted") {
       nextStatus = "canceled";
     } else if (isTerminalSubAgentStatus(state.toolCall.status)) {
       nextStatus = undefined;

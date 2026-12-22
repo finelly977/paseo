@@ -3530,6 +3530,82 @@ describe("create_agent MCP tool", () => {
   });
 });
 
+describe("MCP 编排管理", () => {
+  it("列出当前会话的编排和全部预设，注入摘要与模型可见文本都不含私密配置", async () => {
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    const config = MutableDaemonConfigSchema.parse({
+      ...daemonConfigStoreStub().get(),
+      orchestrationPresets: ["team", "review"].map((id) => ({
+        id,
+        name: id,
+        primary: { provider: "claude" },
+        workers: [{ id: "dev", name: "开发", provider: "codex" }],
+      })),
+      codexProviderInjections: [
+        {
+          id: "local",
+          name: "本地",
+          modelProvider: "local-model",
+          models: ["private-model"],
+          definition: { base_url: "private-url" },
+          env: { TEST_TOKEN: "private-token" },
+        },
+      ],
+    });
+    const caller = createManagedAgent({
+      config: { provider: "claude", cwd: REPO_CWD, orchestrationPresetId: "review" },
+    });
+    spies.agentManager.getAgent.mockReturnValue(caller);
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      callerAgentId: caller.id,
+      daemonConfigStore: { get: () => config },
+      providerSnapshotManager: createOpenCodeManager().manager,
+      logger: createTestLogger(),
+    });
+    const client = await connectInMemoryMcpClient(server);
+    try {
+      const { tools } = await client.listTools();
+      for (const name of [
+        "list_orchestrations",
+        "create_orchestration",
+        "update_orchestration",
+        "apply_orchestration",
+        "delete_orchestration",
+      ]) {
+        const tool = tools.find((entry) => entry.name === name);
+        expect(tool).toBeDefined();
+        expect(tool?.description).toBeTruthy();
+        expect(tool?.inputSchema).toMatchObject({ type: "object" });
+      }
+      const createSchema = tools.find((tool) => tool.name === "create_orchestration")?.inputSchema;
+      expect(createSchema).toMatchObject({
+        type: "object",
+        required: ["name", "workers"],
+        properties: {
+          name: { type: "string", description: expect.any(String) },
+          workers: { type: "array", description: expect.any(String) },
+          activate: { type: "boolean", description: expect.any(String) },
+        },
+      });
+      expect(tools.find((tool) => tool.name === "list_orchestrations")?.annotations).toEqual({
+        readOnlyHint: true,
+      });
+      const result = await client.callTool({ name: "list_orchestrations", arguments: {} });
+      expect(result.structuredContent).toEqual({
+        presets: config.orchestrationPresets,
+        activePresetId: "review",
+        codexProviderInjections: [{ id: "local", name: "本地", modelProvider: "local-model" }],
+      });
+      expect(JSON.stringify(result.content)).not.toMatch(/private-|definition|TEST_TOKEN/);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+});
+
 describe("MCP 编排角色查询与复用", () => {
   const preset = {
     id: "team",

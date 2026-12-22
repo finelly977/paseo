@@ -7269,8 +7269,23 @@ export class Session {
       const history = this.agentManager.getNativeHistory(msg.agentId);
       if (!history || history.readId !== msg.readId)
         throw new Error("原生过程连接已释放，请重新打开会话。");
+      const knownSubagents = new Set(
+        this.agentManager.listProviderSubagents(msg.agentId).map((entry) => entry.id),
+      );
       const page = await history.readTurn(msg.turnId, msg.cursor);
       guard();
+      const discoveredNewSubagent = this.agentManager
+        .listProviderSubagents(msg.agentId)
+        .some((entry) => !knownSubagents.has(entry.id));
+      if (discoveredNewSubagent) {
+        // 首次从历史回合发现子智能体后，后台核对其原生最新状态与 runId（不阻塞回合返回）。
+        void this.agentManager.refreshProviderSubagentStatuses(msg.agentId).catch((error) => {
+          this.sessionLogger.trace(
+            { err: error, agentId: msg.agentId },
+            "Background provider subagent status check after native turn read failed",
+          );
+        });
+      }
       this.emitForSource(
         {
           type: "agent.history.read_turn.response",

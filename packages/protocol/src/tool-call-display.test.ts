@@ -174,6 +174,16 @@ describe("shared tool-call display mapping", () => {
     expect(display.displayName).toBe("Create agent");
   });
 
+  it("humanizes Paseo MCP tool names (Antigravity format)", () => {
+    const display = buildToolCallDisplayModel({
+      name: "mcp_paseo_create_orchestration",
+      status: "running",
+      error: null,
+      detail: { type: "unknown", input: null, output: null },
+    });
+    expect(display.displayName).toBe("Create orchestration");
+  });
+
   it("humanizes list_agents Paseo tool", () => {
     const display = buildToolCallDisplayModel({
       name: "mcp__paseo__list_agents",

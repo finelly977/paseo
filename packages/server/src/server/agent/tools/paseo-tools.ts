@@ -100,6 +100,7 @@ import {
 } from "../../worktree/commands.js";
 import { registerBrowserTools } from "../../browser-tools/tools.js";
 import type { BrowserToolsBroker } from "../../browser-tools/broker.js";
+import { registerOrchestrationPresetTools } from "./orchestration-preset-tools.js";
 import type {
   PaseoToolCatalog,
   PaseoToolConfig,
@@ -115,7 +116,7 @@ export interface PaseoToolHostDependencies {
   getDaemonTcpPort?: () => number | null;
   scheduleService?: ScheduleService | null;
   providerSnapshotManager: ProviderSnapshotManager;
-  daemonConfigStore?: Pick<DaemonConfigStore, "get">;
+  daemonConfigStore?: Pick<DaemonConfigStore, "get"> & Partial<Pick<DaemonConfigStore, "patch">>;
   github?: ForgeService;
   workspaceGitService?: Pick<
     WorkspaceGitService,
@@ -1570,6 +1571,8 @@ export function createPaseoToolCatalog(options: PaseoToolHostDependencies): Pase
       };
     },
   );
+
+  registerOrchestrationPresetTools({ host: options, resolveCallerAgent, registerTool });
 
   registerTool(
     "create_agent",

@@ -41,6 +41,16 @@ Inside a Paseo-managed agent session (`PASEO_AGENT_ID` / Paseo MCP tools present
 
 **`get_active_orchestration`** — returns `{ preset: OrchestrationPreset | null, workers: OrchestrationActiveWorker[] }` for the calling agent session so the primary coordinator can inspect its current workflow preset, role roster, and existing unarchived subagents (including cold-resumable ones) available for reuse.
 
+**`list_orchestrations`** — lists all saved multi-agent orchestration presets on the daemon along with `activePresetId` for the calling session and non-sensitive `codexProviderInjections` summaries (`id`, `name`, `modelProvider`). Call this before creating or editing presets to inspect existing setups and avoid duplicates.
+
+**`create_orchestration`** — creates and persists a new reusable multi-agent orchestration preset (`name`, `workers`, optional `id`, `description`, `workflowPrompt`, `primary`, `activate`). Inside an agent session, omitting `primary` or `primary.provider` defaults to the calling session's provider; `provider` fields accept either `<provider>` or `<provider>/<model>`, `workers[].id` auto-generates unique slugs when omitted, and `features` is accepted as an alias for `featureValues`. Pass `activate: true` to immediately bind the new preset to the current session when its primary provider matches (if it cannot activate in the current session, the preset is still saved and `activationNote` explains why).
+
+**`update_orchestration`** — updates an existing orchestration preset by `presetId` (exact ID or unique name). Supports partial updates, clearing optional fields with `null`, replacing `workers`, and optional `activate: true`.
+
+**`apply_orchestration`** — agent-scoped only. Applies a saved orchestration preset (`presetId` by ID or unique name) to the calling session, or passes `presetId: null` to exit orchestration mode. Validates that `primary.provider` matches the calling session and returns the active `preset` plus `instructions`.
+
+**`delete_orchestration`** — deletes a saved orchestration preset by `presetId` (exact ID or unique name). Does not delete any historical sessions; automatically deactivates the calling session if it was using the deleted preset.
+
 Initial runtime settings live under `settings`: `modeId`, `thinkingOptionId`, and provider-specific `features`. Explicit `provider` or `settings` fields override values from `profile`. For Codex fast mode, pass `settings: { features: { "fast_mode": true } }` when creating the agent.
 
 Agent-scoped creation always creates your subagent. Omit `workspaceId` to use your current workspace; pass a workspace returned by `create_workspace` for isolated delegation. Placement never changes parentage.

@@ -197,7 +197,7 @@ const CodexSubAgentActivityItemSchema = z
   .object({
     type: z.literal("subAgentActivity"),
     id: z.string().min(1),
-    kind: z.enum(["started", "interacted", "interrupted"]),
+    kind: z.enum(["started", "interacted", "completed", "failed", "interrupted"]),
     agentThreadId: z.string().min(1),
     agentPath: z.string(),
   })
@@ -1027,19 +1027,36 @@ function mapSubAgentActivityItem(
     .map((segment) => segment[0]?.toUpperCase() + segment.slice(1))
     .join(" / ");
   nativeName ||= "Sub-agent";
+  const detail = {
+    type: "sub_agent" as const,
+    subAgentType: nativeName,
+    description,
+    log: "",
+    actions: [],
+  };
+  if (item.kind === "failed") {
+    return {
+      type: "tool_call",
+      callId: item.id,
+      name: "Sub-agent",
+      status: "failed",
+      error: { message: "Sub-agent failed" },
+      detail,
+    };
+  }
+  let status: "running" | "completed" | "canceled" = "running";
+  if (item.kind === "completed") {
+    status = "completed";
+  } else if (item.kind === "interrupted") {
+    status = "canceled";
+  }
   return {
     type: "tool_call",
     callId: item.id,
     name: "Sub-agent",
-    status: item.kind === "interrupted" ? "canceled" : "running",
+    status,
     error: null,
-    detail: {
-      type: "sub_agent",
-      subAgentType: nativeName,
-      description,
-      log: "",
-      actions: [],
-    },
+    detail,
   };
 }
 

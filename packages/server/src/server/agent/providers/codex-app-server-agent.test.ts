@@ -2236,6 +2236,175 @@ describe("Codex app-server provider", () => {
     }
   });
 
+  test("原生分页历史倒序预取已完成回合时子智能体保持终态且不重复或回退为运行中", async () => {
+    const appServer = createFakeCodexAppServer({
+      "thread/read": () => ({ thread: { id: "parent", historyMode: "paginated" } }),
+      "thread/turns/list": () => ({
+        data: [
+          {
+            id: "turn-3",
+            status: "completed",
+            startedAt: 30,
+            durationMs: 1000,
+            error: null,
+            items: [],
+          },
+          {
+            id: "turn-1",
+            status: "interrupted",
+            startedAt: 10,
+            durationMs: 2000,
+            error: null,
+            items: [],
+          },
+        ],
+        nextCursor: null,
+      }),
+      "thread/items/list": (params) => {
+        const turnId = (params as { turnId?: string }).turnId;
+        if (turnId === "turn-3") {
+          return {
+            data: [
+              {
+                turnId: "turn-3",
+                item: {
+                  type: "subAgentActivity",
+                  id: "interacted-markets",
+                  kind: "interacted",
+                  agentThreadId: "child-markets",
+                  agentPath: "/root/markets",
+                },
+              },
+              {
+                turnId: "turn-3",
+                item: {
+                  type: "subAgentActivity",
+                  id: "completed-markets",
+                  kind: "completed",
+                  agentThreadId: "child-markets",
+                  agentPath: "/root/markets",
+                },
+              },
+            ],
+            nextCursor: null,
+          };
+        }
+        return {
+          data: [
+            {
+              turnId: "turn-1",
+              item: {
+                type: "subAgentActivity",
+                id: "started-markets",
+                kind: "started",
+                agentThreadId: "child-markets",
+                agentPath: "/root/markets",
+              },
+            },
+            {
+              turnId: "turn-1",
+              item: {
+                type: "subAgentActivity",
+                id: "started-project",
+                kind: "started",
+                agentThreadId: "child-project",
+                agentPath: "/root/project",
+              },
+            },
+            {
+              turnId: "turn-1",
+              item: {
+                type: "subAgentActivity",
+                id: "completed-project",
+                kind: "completed",
+                agentThreadId: "child-project",
+                agentPath: "/root/project",
+              },
+            },
+          ],
+          nextCursor: null,
+        };
+      },
+    });
+    const session = new CodexAppServerAgentSession(
+      createConfig(),
+      { sessionId: "parent" },
+      createTestLogger(),
+      () => appServer.spawnChild(),
+      {},
+      false,
+      false,
+      false,
+      undefined,
+      "interactive",
+      false,
+      true,
+    );
+    const upserts: Array<{ id: string; status: string }> = [];
+    session.subscribe((event) => {
+      if (event.type === "provider_subagent" && event.event.type === "upsert") {
+        upserts.push({ id: event.event.id, status: event.event.status });
+      }
+    });
+    try {
+      await session.connect();
+      const history = session.nativeHistory;
+      if (!history) throw new Error("缺少原生历史浏览接口");
+      await history.readPage(null, 5);
+      const turn3 = await history.readTurn("turn-3", null);
+      const turn1 = await history.readTurn("turn-1", null);
+      expect(turn3.items).toHaveLength(1);
+      expect(turn3.items[0]).toMatchObject({ type: "tool_call", status: "completed" });
+      expect(turn1.items).toHaveLength(2);
+      expect(
+        turn1.items.every((entry) => entry.type === "tool_call" && entry.status === "completed"),
+      ).toBe(true);
+      expect(upserts).toEqual([
+        { id: "child-markets", status: "completed" },
+        { id: "child-project", status: "completed" },
+      ]);
+      appServer.assertNoErrors();
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("实时收到 subAgentActivity completed 事件时立即将子智能体置为已完成", () => {
+    const session = createSession();
+    const upserts: Array<{ id: string; status: string }> = [];
+    session.subscribe((event) => {
+      if (event.type === "provider_subagent" && event.event.type === "upsert") {
+        upserts.push({ id: event.event.id, status: event.event.status });
+      }
+    });
+
+    asInternals(session).handleNotification("item/completed", {
+      threadId: "test-thread",
+      item: {
+        type: "subAgentActivity",
+        id: "spawn-1",
+        kind: "started",
+        agentThreadId: "child-1",
+        agentPath: "/root/markets",
+      },
+    });
+    asInternals(session).handleNotification("item/completed", {
+      threadId: "test-thread",
+      item: {
+        type: "subAgentActivity",
+        id: "subagent-completed-1",
+        kind: "completed",
+        agentThreadId: "child-1",
+        agentPath: "/root/markets",
+      },
+    });
+
+    expect(upserts).toEqual([
+      { id: "child-1", status: "running" },
+      { id: "child-1", status: "completed" },
+    ]);
+  });
+
   test("只读打开会话即可补齐 Fast 与计划模式，目录慢时不阻塞历史且首次发送复用读取", async () => {
     const catalog = Promise.withResolvers<unknown>();
     let desktopStarts = 0;

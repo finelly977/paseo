@@ -143,6 +143,78 @@ describe("Paseo tool-call detail presentation", () => {
     ]);
   });
 
+  it.each([
+    "mcp__paseo__create_orchestration",
+    "paseo.create_orchestration",
+    "mcp_paseo_create_orchestration",
+  ])(
+    "formats create_orchestration inputs and outputs with readable Chinese labels (%s)",
+    (toolName) => {
+      const sections = buildPaseoToolDetailSections(
+        toolName,
+        {
+          name: "全栈协作",
+          description: "前后端分工",
+          workflowPrompt: "先定契约再并行开发",
+          primary: { provider: "agy", rolePrompt: "统筹架构与验收" },
+          workers: [
+            {
+              id: "backend",
+              name: "后端实施",
+              provider: "codex/gpt-6.3-astra",
+              workspaceStrategy: "worktree",
+            },
+          ],
+          activate: true,
+        },
+        {
+          structuredContent: {
+            preset: { id: "orch_fullstack", name: "全栈协作" },
+            activated: true,
+            warnings: ["提供方尚未就绪"],
+          },
+        },
+      );
+
+      expect(sections).toEqual([
+        {
+          kind: "fields",
+          title: "详情",
+          fields: [
+            { key: "name", label: "名称", value: "全栈协作" },
+            { key: "description", label: "说明", value: "前后端分工" },
+            { key: "workflowPrompt", label: "公共工作流", value: "先定契约再并行开发" },
+            {
+              key: "primary",
+              label: "主智能体",
+              value: "智能体提供方: agy\n角色定位: 统筹架构与验收",
+            },
+            {
+              key: "workers",
+              label: "辅智能体角色",
+              value:
+                "• 标识: backend\n  名称: 后端实施\n  智能体提供方: codex/gpt-6.3-astra\n  工作区策略: worktree",
+            },
+            { key: "activate", label: "立即启用", value: "是" },
+          ],
+        },
+        {
+          kind: "fields",
+          title: "结果",
+          fields: [
+            {
+              key: "preset",
+              label: "编排配置",
+              value: "标识: orch_fullstack\n名称: 全栈协作",
+            },
+            { key: "activated", label: "已启用", value: "是" },
+            { key: "warnings", label: "提示", value: "• 提供方尚未就绪" },
+          ],
+        },
+      ]);
+    },
+  );
+
   it("preserves a non-JSON MCP text result instead of reporting an empty result", () => {
     expect(
       buildPaseoToolDetailSections(
